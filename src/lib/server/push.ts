@@ -24,11 +24,19 @@ export async function notifyKelurahan(kelurahanId: string, payload: PushPayload)
 	for (const user of targets) {
 		const sub = user.pushSubscription;
 		if (!sub) continue;
+		let endpointUrl: URL;
+		let encrypted: ReturnType<typeof webpush.encrypt>;
+		let vapid: ReturnType<typeof webpush.getVapidHeaders>;
 		try {
-			const encrypted = webpush.encrypt(sub.keys.p256dh, sub.keys.auth, serialized, 'aes128gcm');
-			const audience = new URL(sub.endpoint).origin;
-			const vapid = webpush.getVapidHeaders(audience, subject, publicKey, privateKey, 'aes128gcm');
-			const response = await fetch(sub.endpoint, {
+			endpointUrl = new URL(sub.endpoint);
+			encrypted = webpush.encrypt(sub.keys.p256dh, sub.keys.auth, serialized, 'aes128gcm');
+			vapid = webpush.getVapidHeaders(endpointUrl.origin, subject, publicKey, privateKey, 'aes128gcm');
+		} catch {
+			await setPush(user.id, null);
+			continue;
+		}
+		try {
+			const response = await fetch(endpointUrl.toString(), {
 				method: 'POST',
 				headers: {
 					TTL: '86400',
@@ -37,7 +45,8 @@ export async function notifyKelurahan(kelurahanId: string, payload: PushPayload)
 					'Content-Type': 'application/octet-stream',
 					Authorization: vapid.Authorization
 				},
-				body: new Uint8Array(encrypted.cipherText)
+				body: new Uint8Array(encrypted.cipherText),
+				signal: AbortSignal.timeout(10_000)
 			});
 			if (response.ok) {
 				sent += 1;
@@ -45,7 +54,7 @@ export async function notifyKelurahan(kelurahanId: string, payload: PushPayload)
 				await setPush(user.id, null);
 			}
 		} catch {
-			await setPush(user.id, null);
+			/* Preserve subscription on transient network or timeout errors. */
 		}
 	}
 	return { sent, mode: 'webpush' as const };
