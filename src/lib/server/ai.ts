@@ -40,7 +40,8 @@ export async function summarizeKelurahan(kelurahanId: string): Promise<{
 					model: envVar('LLM_MODEL') || defaultModel,
 					temperature: 0.2,
 					messages
-				})
+				}),
+				signal: AbortSignal.timeout(15_000)
 			});
 			if (response.ok) {
 				const payload = (await response.json()) as {

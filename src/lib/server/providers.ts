@@ -39,7 +39,10 @@ export async function apiGet<T>(path: string, query?: Record<string, string | nu
 	for (const [name, value] of Object.entries(query ?? {})) {
 		if (value != null && value !== '') url.searchParams.set(name, String(value));
 	}
-	const response = await fetch(url, { headers: { 'x-api-key': key, accept: 'application/json' } });
+	const response = await fetch(url, {
+		headers: { 'x-api-key': key, accept: 'application/json' },
+		signal: AbortSignal.timeout(10_000)
+	});
 	if (!response.ok) {
 		throw new Error(`API Indonesia ${response.status} pada ${path}`);
 	}
@@ -54,7 +57,8 @@ export async function fetchWarnings(province: string): Promise<NowcastWarning[]>
 
 export async function fetchAutogempa(): Promise<Autogempa | null> {
 	const response = await fetch('https://data.bmkg.go.id/DataMKG/TEWS/autogempa.json', {
-		headers: { accept: 'application/json' }
+		headers: { accept: 'application/json' },
+		signal: AbortSignal.timeout(10_000)
 	});
 	if (!response.ok) throw new Error('Umpan gempa BMKG tidak terjangkau');
 	const payload = (await response.json()) as { Infogempa?: { gempa?: Autogempa } };
