@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { submitCheckin } from '#lib/checkin-client';
 	import { ripple } from '#lib/ripple';
 	import type { HelpType } from '#lib/types';
 	import { ChevronLeft } from '@lucide/svelte';
@@ -18,34 +19,26 @@
 	];
 
 	async function kirim() {
+		if (sending) return;
 		sending = true;
 		problem = '';
-		const body = new FormData();
-		body.set('eventId', data.event.id);
-		body.set('status', 'butuh');
-		body.set('helpType', help);
-		body.set('note', note);
-		body.set('locationLabel', data.user?.address || 'Lokasi GPS tercatat');
-		const loc = await new Promise<{ lat: number; lng: number } | null>((resolve) => {
-			if (!navigator.geolocation) return resolve(null);
-			navigator.geolocation.getCurrentPosition(
-				(pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-				() => resolve(null),
-				{ enableHighAccuracy: true, timeout: 8000 }
-			);
-		});
-		if (loc) {
-			body.set('lat', String(loc.lat));
-			body.set('lng', String(loc.lng));
+		try {
+			const result = await submitCheckin({
+				eventId: data.event.id,
+				status: 'butuh',
+				helpType: help,
+				note,
+				address: data.user?.address,
+				includeLocation: data.user?.locationOnConfirm ?? true
+			});
+			if (!result.ok) {
+				problem = result.error;
+				return;
+			}
+			location.href = `/siaga/${data.event.id}`;
+		} finally {
+			sending = false;
 		}
-		const response = await fetch('/api/checkin', { method: 'POST', body });
-		sending = false;
-		if (!response.ok) {
-			const payload = (await response.json()) as { error?: string };
-			problem = payload.error || 'Permintaan belum terkirim.';
-			return;
-		}
-		location.href = `/siaga/${data.event.id}`;
 	}
 </script>
 
@@ -58,7 +51,7 @@
 		<h1>Butuh bantuan</h1>
 		<p class="lead">Pilih jenis bantuan agar relawan tahu apa yang dibutuhkan. Lokasi akan dikirim bersama laporan.</p>
 	</div>
-	{#if problem}<p class="error">{problem}</p>{/if}
+	{#if problem}<p class="error" role="alert">{problem}</p>{/if}
 	<div class="stack-s">
 		{#each options as option (option.id)}
 			<button class="choice" class:selected={help === option.id} type="button" onclick={() => (help = option.id)}>

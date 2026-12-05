@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { submitCheckin } from '#lib/checkin-client';
 	import { formatWib, helpLabel, statusLabel } from '#lib/domain';
 	import { ripple } from '#lib/ripple';
 	import MapView from '#lib/components/MapView.svelte';
@@ -10,36 +11,24 @@
 	let problem = $state('');
 
 	async function sayaAman() {
+		if (sending) return;
 		sending = true;
 		problem = '';
-		const body = new FormData();
-		body.set('eventId', data.event.id);
-		body.set('status', 'aman');
-		const loc = await locate();
-		if (loc) {
-			body.set('lat', String(loc.lat));
-			body.set('lng', String(loc.lng));
+		try {
+			const result = await submitCheckin({
+				eventId: data.event.id,
+				status: 'aman',
+				address: data.user?.address,
+				includeLocation: data.user?.locationOnConfirm ?? true
+			});
+			if (!result.ok) {
+				problem = result.error;
+				return;
+			}
+			location.href = `/siaga/${data.event.id}`;
+		} finally {
+			sending = false;
 		}
-		body.set('locationLabel', data.user?.address || 'Lokasi GPS tercatat');
-		const response = await fetch('/api/checkin', { method: 'POST', body });
-		sending = false;
-		if (!response.ok) {
-			const payload = (await response.json()) as { error?: string };
-			problem = payload.error || 'Status belum terkirim.';
-			return;
-		}
-		location.href = `/siaga/${data.event.id}`;
-	}
-
-	function locate(): Promise<{ lat: number; lng: number } | null> {
-		if (!navigator.geolocation) return Promise.resolve(null);
-		return new Promise((resolve) => {
-			navigator.geolocation.getCurrentPosition(
-				(pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-				() => resolve(null),
-				{ enableHighAccuracy: true, timeout: 8000 }
-			);
-		});
 	}
 
 	const done = $derived(data.checkin && data.checkin.status !== 'belum' && data.checkin.status !== 'dicek');
@@ -103,7 +92,7 @@
 		<section class="stack">
 			<h1>Bagaimana kondisi Anda sekarang?</h1>
 			<p class="lead">Tekan salah satu tombol. Lokasi GPS akan dikirim ke ketua RT dan relawan di kelurahan Anda.</p>
-			{#if problem}<p class="error">{problem}</p>{/if}
+			{#if problem}<p class="error" role="alert">{problem}</p>{/if}
 			<div class="action-row">
 				<button class="btn green" use:ripple type="button" disabled={sending} onclick={sayaAman}>
 					<span class="icon-bubble"><CircleCheck size={18} /></span>
