@@ -1,12 +1,15 @@
 <script lang="ts">
-	import { ripple } from '#lib/ripple';
 	import { formatWib } from '#lib/domain';
+	import { ripple } from '#lib/ripple';
+	import type { Audience } from '#lib/types';
 	import { ChevronLeft, Send, Users } from '@lucide/svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
-	let audience = $state(form?.audience ?? 'semua');
-	let body = $state(form?.body ?? data.draft);
+	let audienceOverride = $state<Audience | null>(null);
+	let bodyOverride = $state<string | null>(null);
+	const audience = $derived(audienceOverride ?? (form?.audience as Audience | undefined) ?? 'semua');
+	const body = $derived(bodyOverride ?? form?.body ?? data.draft);
 </script>
 
 <svelte:head><title>Kirim pengumuman · Friendly Neighborhood</title></svelte:head>
@@ -23,19 +26,19 @@
 			<label class="choice" class:selected={audience === 'semua'}>
 				<span class="mark"><Users size={18} /></span>
 				<span class="copy"><strong>Semua warga kelurahan</strong><p>8 warga terdaftar, atau semua yang ada di kelurahan ini.</p></span>
-				<input type="radio" name="audience" value="semua" bind:group={audience} />
+				<input type="radio" name="audience" value="semua" checked={audience === 'semua'} onchange={() => (audienceOverride = 'semua')} />
 				<span class="radio"></span>
 			</label>
 			<label class="choice" class:selected={audience === 'rentan'}>
 				<span class="mark"><Users size={18} /></span>
 				<span class="copy"><strong>Kelompok rentan saja</strong><p>Lansia, disabilitas, atau punya bayi.</p></span>
-				<input type="radio" name="audience" value="rentan" bind:group={audience} />
+				<input type="radio" name="audience" value="rentan" checked={audience === 'rentan'} onchange={() => (audienceOverride = 'rentan')} />
 				<span class="radio"></span>
 			</label>
 		</fieldset>
 		<label class="field">
 			<span>Isi pengumuman</span>
-			<textarea name="body" bind:value={body} required minlength="8"></textarea>
+			<textarea name="body" value={body} oninput={(e) => (bodyOverride = e.currentTarget.value)} required minlength="8"></textarea>
 		</label>
 		{#if data.contoh}<p class="note"><span class="dot"></span> Tanpa kunci FCM, pengumuman tampil di aplikasi. Pesan jarak jauh menyusul setelah Web Push diatur.</p>{/if}
 		<button class="btn primary" use:ripple><Send size={18} /> Kirim pengumuman</button>

@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { ripple } from '#lib/ripple';
+	import type { Role } from '#lib/types';
 	import { HandHelping, House, Shield } from '@lucide/svelte';
 	import type { PageProps } from './$types';
 
 	let { form }: PageProps = $props();
-	let role = $state(form?.role ?? 'warga');
+	let selectedRole = $state<Role | null>(null);
+	const role = $derived(selectedRole ?? form?.role ?? 'warga');
 </script>
 
 <svelte:head><title>Daftar · Friendly Neighborhood</title></svelte:head>
@@ -38,7 +40,7 @@
 					<strong>Warga</strong>
 					<p>Menerima kabar siaga dan mengonfirmasi kondisi.</p>
 				</span>
-				<input type="radio" name="role" value="warga" bind:group={role} />
+				<input type="radio" name="role" value="warga" checked={role === 'warga'} onchange={() => (selectedRole = 'warga')} />
 				<span class="radio"></span>
 			</label>
 			<label class="choice" class:selected={role === 'rt'}>
@@ -47,7 +49,7 @@
 					<strong>Ketua RT</strong>
 					<p>Melihat dasbor warga dan mengecek yang belum merespons.</p>
 				</span>
-				<input type="radio" name="role" value="rt" bind:group={role} />
+				<input type="radio" name="role" value="rt" checked={role === 'rt'} onchange={() => (selectedRole = 'rt')} />
 				<span class="radio"></span>
 			</label>
 			<label class="choice" class:selected={role === 'relawan'}>
@@ -56,7 +58,7 @@
 					<strong>Relawan</strong>
 					<p>Membantu ketua RT mengecek warga yang membutuhkan.</p>
 				</span>
-				<input type="radio" name="role" value="relawan" bind:group={role} />
+				<input type="radio" name="role" value="relawan" checked={role === 'relawan'} onchange={() => (selectedRole = 'relawan')} />
 				<span class="radio"></span>
 			</label>
 		</fieldset>
