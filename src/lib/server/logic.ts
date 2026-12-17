@@ -33,18 +33,18 @@ function fail(error: string): Result<never> {
 	return { ok: false, error };
 }
 
-export function authenticate(state: AppState, phone: string, password: string): Result<User> {
+export async function authenticate(state: AppState, phone: string, password: string): Promise<Result<User>> {
 	const user = state.users.find((item) => item.phone === normalizePhone(phone));
-	if (!user || !verifyPassword(password, user.passwordHash)) {
+	if (!user || !(await verifyPassword(password, user.passwordHash))) {
 		return fail('Nomor HP atau kata sandi tidak sesuai.');
 	}
 	return { ok: true, data: user };
 }
 
-export function registerUser(
+export async function registerUser(
 	state: AppState,
 	input: { fullName: string; phone: string; password: string; role: Role }
-): Result<User> {
+): Promise<Result<User>> {
 	const fullName = input.fullName.trim();
 	const phone = normalizePhone(input.phone);
 	if (fullName.length < 3 || fullName.length > 100) return fail('Nama lengkap minimal 3 huruf.');
@@ -56,7 +56,7 @@ export function registerUser(
 		id: randomUUID(),
 		fullName,
 		phone,
-		passwordHash: hashPassword(input.password),
+		passwordHash: await hashPassword(input.password),
 		role: input.role,
 		setupStep: 'wilayah',
 		kelurahanId: null,

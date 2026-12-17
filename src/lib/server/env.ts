@@ -72,3 +72,18 @@ export function envVar(name: string): string | undefined {
 	const proc = typeof process !== 'undefined' ? process.env?.[name] : undefined;
 	return proc && proc.length > 0 ? proc : undefined;
 }
+
+export function isProduction(): boolean {
+	const nodeEnv = envVar('NODE_ENV')?.toLowerCase();
+	if (nodeEnv === 'production') return true;
+	if (nodeEnv === 'development' || nodeEnv === 'test') return false;
+	if (import.meta.env.DEV === true || import.meta.env.MODE === 'test' || import.meta.env.MODE === 'development') {
+		return false;
+	}
+	if (import.meta.env.PROD === true) return true;
+	return false;
+}
+
+export function isDemoResetAllowed(): boolean {
+	return envVar('ALLOW_DEMO_RESET')?.toLowerCase() === 'true';
+}

@@ -19,6 +19,7 @@ import {
 	d1AnnouncementsFor,
 	d1BeginSimulation,
 	d1BreachSla,
+	d1BumpSessionVersion,
 	d1CheckinsFor,
 	d1ChildrenOf,
 	d1ClaimResident,
@@ -67,6 +68,7 @@ import {
 	addAnnouncement,
 	authenticate,
 	breachSla,
+	bumpSessionVersion,
 	cancelClaim,
 	claim,
 	confirmShelter,
@@ -129,6 +131,23 @@ export async function fullUser(id: string): Promise<User | null> {
 	return state().users.find((item) => item.id === id) ?? null;
 }
 
+export async function getAuthenticatedUser(id: string | null, sessionVersion?: number): Promise<PublicUser | null> {
+	if (!id) return null;
+	const user = await fullUser(id);
+	if (!user) return null;
+	if (sessionVersion !== undefined && user.sessionVersion !== sessionVersion) return null;
+	return toPublic(user);
+}
+
+export async function revokeSessions(userId: string): Promise<void> {
+	const d1 = await getD1();
+	if (d1) {
+		await d1BumpSessionVersion(d1, userId);
+		return;
+	}
+	bumpSessionVersion(state(), userId);
+}
+
 export async function login(phone: string, password: string): Promise<Result<User>> {
 	const d1 = await getD1();
 	if (d1) return d1Login(d1, phone, password);
@@ -142,7 +161,7 @@ export async function register(input: {
 	role: Role;
 }): Promise<Result<User>> {
 	const d1 = await getD1();
-	const result = d1 ? await d1Register(d1, input) : registerUser(state(), input);
+	const result = d1 ? await d1Register(d1, input) : await registerUser(state(), input);
 	return commit(result);
 }
 

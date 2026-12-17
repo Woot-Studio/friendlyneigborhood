@@ -33,7 +33,7 @@ export async function d1Login(d1: D1DatabaseLike, phone: string, password: strin
 	const row = await d1.prepare('SELECT * FROM users WHERE phone = ?1').bind(normalized).first<UserRow>();
 	if (!row) return fail('Nomor HP atau kata sandi tidak sesuai.');
 	const user = mapUser(row);
-	if (!verifyPassword(password, user.passwordHash)) {
+	if (!(await verifyPassword(password, user.passwordHash))) {
 		return fail('Nomor HP atau kata sandi tidak sesuai.');
 	}
 	return { ok: true, data: user };
@@ -58,7 +58,7 @@ export async function d1Register(
 		id: randomUUID(),
 		fullName,
 		phone,
-		passwordHash: hashPassword(input.password),
+		passwordHash: await hashPassword(input.password),
 		role: input.role,
 		setupStep: 'wilayah',
 		kelurahanId: null,

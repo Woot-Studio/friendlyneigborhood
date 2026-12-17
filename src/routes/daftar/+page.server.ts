@@ -5,7 +5,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import type { Actions } from './$types';
 
 export const actions: Actions = {
-	default: async ({ request, cookies }) => {
+	default: async ({ request, cookies, url }) => {
 		const form = await request.formData();
 		const role = String(form.get('role') ?? 'warga') as Role;
 		const fullName = String(form.get('fullName') ?? '');
@@ -17,7 +17,7 @@ export const actions: Actions = {
 			role
 		});
 		if (!result.ok) return fail(400, { message: result.error, fullName, phone, role });
-		setSession(cookies, result.data.id);
+		setSession(cookies, result.data.id, { version: result.data.sessionVersion, url });
 		redirect(303, '/wilayah');
 	}
 };
