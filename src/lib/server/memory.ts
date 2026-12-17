@@ -3,18 +3,32 @@ import { seedState } from './seed';
 
 export type LiveListener = (message: LiveMessage, eventId?: number) => void;
 
+export interface AiCacheEntry {
+	hash: string;
+	content: string;
+	createdAtMs: number;
+}
+
 export interface MemoryBag {
 	state: AppState;
 	listeners: Map<string, Set<LiveListener>>;
+	aiSummaries: Map<string, AiCacheEntry>;
 }
 
 const globalBag = globalThis as typeof globalThis & { __fn?: MemoryBag };
 
 export function bag(): MemoryBag {
 	if (!globalBag.__fn) {
-		globalBag.__fn = { state: seedState(), listeners: new Map() };
+		globalBag.__fn = { state: seedState(), listeners: new Map(), aiSummaries: new Map() };
+	}
+	if (!globalBag.__fn.aiSummaries) {
+		globalBag.__fn.aiSummaries = new Map();
 	}
 	return globalBag.__fn;
+}
+
+export function clearMemoryAiSummaries() {
+	bag().aiSummaries.clear();
 }
 
 export function state(): AppState {

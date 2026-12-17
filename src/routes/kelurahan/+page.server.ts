@@ -7,8 +7,7 @@ import {
 	escalateSlaNow,
 	facilities,
 	placePath,
-	residentBoard,
-	roster
+	residentBoard
 } from '#lib/server/db';
 import { requireStaffAction, requireStaffPage } from '#lib/server/guards';
 import { notifyKelurahan } from '#lib/server/push';
@@ -18,18 +17,22 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ locals }) => {
 	const staff = requireStaffPage(locals);
 	const kelId = staff.kelurahanId;
-	const [event, path, facList, people, summary] = await Promise.all([
+
+	const [event, path, facList] = await Promise.all([
 		currentAlert(kelId),
 		placePath(kelId),
-		facilities(kelId),
-		roster(kelId),
-		summarizeKelurahan(kelId)
+		facilities(kelId)
 	]);
 
-	const rows = event
-		? await residentBoard(kelId, event.id)
-		: await residentBoard(kelId, null);
+	const rows = await residentBoard(kelId, event?.id ?? null);
 	const kel = path.find((item) => item.level === 'kelurahan');
+	const place = kel ? `Kel. ${kel.altName}` : 'kelurahan Anda';
+	const summary = await summarizeKelurahan(kelId, {
+		event,
+		rows,
+		facilities: facList,
+		place
+	});
 	const poskoCandidates = facList.filter((item) => item.kind === 'calon_posko');
 
 	return {
@@ -41,7 +44,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		slaMinutes: SLA_MINUTES,
 		summary,
 		summaryAt: new Date().toISOString(),
-		peopleCount: people.length,
+		peopleCount: rows.length,
 		poskoReady: poskoCandidates.filter((item) => item.shelterConfirmed).length,
 		poskoPending: poskoCandidates.filter((item) => !item.shelterConfirmed).length,
 		center: { lat: kel?.lat ?? -6.171, lng: kel?.lng ?? 106.797 }

@@ -1,5 +1,5 @@
 import { notifyKelurahan } from './push';
-import { fetchAutogempa, fetchWarnings, hasApiKey } from './providers';
+import { fetchAutogempa, fetchWarnings, hasApiKey, safeErrorMessage } from './providers';
 import { kelurahanWithResidents, openExternal } from './db';
 
 export async function pollWarnings() {
@@ -38,16 +38,20 @@ export async function pollWarnings() {
 						});
 						if (event) {
 							created.push(event.id);
-							await notifyKelurahan(place.id, {
-								title: `Siaga: ${event.headline}`,
-								body: `${event.areaLabel}. Ketuk untuk memberi kabar.`,
-								url: `/siaga/${event.id}`
-							});
+							try {
+								await notifyKelurahan(place.id, {
+									title: `Siaga: ${event.headline}`,
+									body: `${event.areaLabel}. Ketuk untuk memberi kabar.`,
+									url: `/siaga/${event.id}`
+								});
+							} catch (pushError) {
+								errors.push(safeErrorMessage(pushError, 'Gagal mengirim notifikasi push'));
+							}
 						}
 					}
 				}
 			} catch (error) {
-				errors.push(error instanceof Error ? error.message : 'Gagal membaca peringatan dini');
+				errors.push(safeErrorMessage(error, 'Gagal membaca peringatan dini'));
 			}
 		}
 	}
@@ -73,16 +77,20 @@ export async function pollWarnings() {
 				});
 				if (event) {
 					created.push(event.id);
-					await notifyKelurahan(place.id, {
-						title: `Siaga: Gempa M${gempa.Magnitude}`,
-						body: `${gempa.Wilayah}. Ketuk untuk memberi kabar.`,
-						url: `/siaga/${event.id}`
-					});
+					try {
+						await notifyKelurahan(place.id, {
+							title: `Siaga: Gempa M${gempa.Magnitude}`,
+							body: `${gempa.Wilayah}. Ketuk untuk memberi kabar.`,
+							url: `/siaga/${event.id}`
+						});
+					} catch (pushError) {
+						errors.push(safeErrorMessage(pushError, 'Gagal mengirim notifikasi push'));
+					}
 				}
 			}
 		}
 	} catch (error) {
-		errors.push(error instanceof Error ? error.message : 'Gagal membaca gempa BMKG');
+		errors.push(safeErrorMessage(error, 'Gagal membaca gempa BMKG'));
 	}
 
 	return {

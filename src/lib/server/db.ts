@@ -90,7 +90,7 @@ import {
 	startSimulation,
 	updateProfile
 } from './logic';
-import { emit, state, subscribe, toPublic } from './memory';
+import { emit, state, subscribe, toPublic, clearMemoryAiSummaries } from './memory';
 import { findWilayah, TOMANG_ID, wilayahPath } from './wilayah-data';
 
 export { subscribe, toPublic };
@@ -494,6 +494,7 @@ export async function restoreDemo() {
 	const d1 = await getD1();
 	if (d1) await seedD1(d1, true);
 	else resetDemo(state());
+	clearMemoryAiSummaries();
 	await broadcast(TOMANG_ID);
 }
 
