@@ -1,7 +1,9 @@
-name: Verify pull requests
+name: Verify repository
 
 on:
   pull_request:
+    branches: [main]
+  push:
     branches: [main]
   workflow_dispatch:
 

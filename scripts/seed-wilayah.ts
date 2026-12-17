@@ -1,5 +1,5 @@
 /**
- * Impor wilayah Kemendagri sekali ke Cloudflare D1 (default) atau Supabase Postgres.
+ * Impor wilayah Kemendagri sekali ke Cloudflare D1.
  * Tanpa API_INDONESIA_KEY, skrip berhenti: fixture Kel. Tomang sudah ada di aplikasi.
  * Endpoint resmi yang dipakai:
  *   GET /api/v1/wilayah/provinsi
@@ -11,11 +11,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createClient } from '@supabase/supabase-js';
 
 const key = process.env.API_INDONESIA_KEY;
-const url = process.env.PUBLIC_SUPABASE_URL;
-const service = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const remoteFlag = process.argv.includes('--remote') ? '--remote' : '--local';
 
 if (!key) {
@@ -48,7 +45,10 @@ async function page(path: string, query: Record<string, string> = {}) {
 		target.searchParams.set('page', String(current));
 		target.searchParams.set('per_page', '100');
 		for (const [name, value] of Object.entries(query)) target.searchParams.set(name, value);
-		const response = await fetch(target, { headers: { 'x-api-key': key!, accept: 'application/json' } });
+		const response = await fetch(target, {
+			headers: { 'x-api-key': key!, accept: 'application/json' },
+			signal: AbortSignal.timeout(15_000)
+		});
 		if (!response.ok) throw new Error(`${response.status} ${path} halaman ${current}`);
 		const payload = (await response.json()) as { data?: Row[]; meta?: { total_pages?: number } };
 		rows.push(...(payload.data ?? []));
@@ -112,41 +112,30 @@ const records = [
 	}))
 ].filter((row) => row.id);
 
-if (url && service) {
-	const admin = createClient(url, service, { auth: { persistSession: false } });
-	const chunk = 500;
+const dir = mkdtempSync(join(tmpdir(), 'fn-wilayah-'));
+try {
+	const chunk = 1000;
 	for (let index = 0; index < records.length; index += chunk) {
 		const slice = records.slice(index, index + chunk);
-		const { error } = await admin.from('wilayah').upsert(slice);
-		if (error) throw error;
-		console.log(`Tersimpan di Supabase ${Math.min(index + chunk, records.length)} / ${records.length}`);
+		const values = slice
+			.map(
+				(r) =>
+					`(${sqlLit(r.id)}, ${sqlLit(r.parent_id)}, ${sqlLit(r.level)}, ${sqlLit(r.name)}, ${sqlLit(r.alt_name)}, ${sqlLit(r.lat)}, ${sqlLit(r.lng)})`
+			)
+			.join(',\n');
+		const sqlFile = join(dir, `batch_${index}.sql`);
+		writeFileSync(
+			sqlFile,
+			`INSERT OR REPLACE INTO wilayah (id, parent_id, level, name, alt_name, lat, lng) VALUES\n${values};\n`
+		);
+		const res = spawnSync('bunx', ['wrangler', 'd1', 'execute', 'DB', remoteFlag, '--file', sqlFile], {
+			stdio: 'inherit'
+		});
+		if (res.status !== 0) throw new Error(`Gagal impor D1 pada batch ${index}`);
+		console.log(`Tersimpan di D1 (${remoteFlag}) ${Math.min(index + chunk, records.length)} / ${records.length}`);
 	}
-} else {
-	const dir = mkdtempSync(join(tmpdir(), 'fn-wilayah-'));
-	try {
-		const chunk = 1000;
-		for (let index = 0; index < records.length; index += chunk) {
-			const slice = records.slice(index, index + chunk);
-			const values = slice
-				.map(
-					(r) =>
-						`(${sqlLit(r.id)}, ${sqlLit(r.parent_id)}, ${sqlLit(r.level)}, ${sqlLit(r.name)}, ${sqlLit(r.alt_name)}, ${sqlLit(r.lat)}, ${sqlLit(r.lng)})`
-				)
-				.join(',\n');
-			const sqlFile = join(dir, `batch_${index}.sql`);
-			writeFileSync(
-				sqlFile,
-				`INSERT OR REPLACE INTO wilayah (id, parent_id, level, name, alt_name, lat, lng) VALUES\n${values};\n`
-			);
-			const res = spawnSync('bunx', ['wrangler', 'd1', 'execute', 'DB', remoteFlag, '--file', sqlFile], {
-				stdio: 'inherit'
-			});
-			if (res.status !== 0) throw new Error(`Gagal impor D1 pada batch ${index}`);
-			console.log(`Tersimpan di D1 (${remoteFlag}) ${Math.min(index + chunk, records.length)} / ${records.length}`);
-		}
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
+} finally {
+	rmSync(dir, { recursive: true, force: true });
 }
 
 const requests = Math.ceil(38 / 100) + Math.ceil(514 / 100) + Math.ceil(7285 / 100) + Math.ceil(83762 / 100);
