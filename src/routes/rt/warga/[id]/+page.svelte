@@ -59,12 +59,16 @@
 				<button class="btn primary" use:ripple>Saya cek {data.person.fullName}</button>
 			</form>
 		{:else if status === 'dicek'}
-			<p class="muted">Relawan lain melihat rumah ini sedang Anda cek. Setelah kunjungan, perbarui status warga.</p>
-			<div class="row">
-				<form method="POST" action="?/aman" style="flex:1;"><button class="btn green" use:ripple>Tandai aman</button></form>
-				<form method="POST" action="?/dibantu" style="flex:1;"><button class="btn outline" use:ripple>Sudah dibantu</button></form>
-			</div>
-			<form method="POST" action="?/batal"><button class="btn ghost" type="submit">Batalkan klaim cek</button></form>
+			{#if data.user?.role === 'rt' || !data.row.claimedBy || data.row.claimedBy === data.user?.id}
+				<p class="muted">Relawan lain melihat rumah ini sedang Anda cek. Setelah kunjungan, perbarui status warga.</p>
+				<div class="row">
+					<form method="POST" action="?/aman" style="flex:1;"><button class="btn green" use:ripple>Tandai aman</button></form>
+					<form method="POST" action="?/dibantu" style="flex:1;"><button class="btn outline" use:ripple>Sudah dibantu</button></form>
+				</div>
+				<form method="POST" action="?/batal"><button class="btn ghost" type="submit">Batalkan klaim cek</button></form>
+			{:else}
+				<p class="muted">Rumah ini sedang dicek oleh {data.row.claimedByShort ?? 'relawan lain'}.</p>
+			{/if}
 		{:else}
 			<p class="chip {status}">{statusLabel(status)}</p>
 		{/if}

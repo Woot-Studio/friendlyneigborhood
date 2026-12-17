@@ -168,7 +168,7 @@ export function savePush(
 	const user = userById(state, userId);
 	if (!user) return fail('Akun tidak ditemukan.');
 	user.pushSubscription = subscription;
-	user.notifyEnabled = true;
+	if (subscription) user.notifyEnabled = true;
 	return { ok: true, data: user };
 }
 
@@ -177,7 +177,13 @@ export function deleteAccount(state: AppState, userId: string): Result<true> {
 	state.users = state.users.filter((item) => item.id !== userId);
 	state.checkins = state.checkins.filter((item) => item.userId !== userId);
 	for (const checkin of state.checkins) {
-		if (checkin.claimedBy === userId) checkin.claimedBy = null;
+		if (checkin.claimedBy === userId) {
+			if (checkin.status === 'dicek') {
+				checkin.status = checkin.priorStatus ?? 'belum';
+				checkin.claimedAt = null;
+			}
+			checkin.claimedBy = null;
+		}
 	}
 	for (const facility of state.facilities) {
 		if (facility.confirmedBy === userId) facility.confirmedBy = null;
@@ -370,8 +376,12 @@ export function cancelClaim(
 	if (!event) return fail('Kejadian tidak ditemukan.');
 	const staff = ensureStaff(state, actorId, event.kelurahanId);
 	if (!staff.ok) return staff;
+	if (!event.relevant || event.endedAt) return fail('Siaga ini sudah ditutup.');
 	const checkin = state.checkins.find((item) => item.eventId === eventId && item.userId === residentId);
 	if (!checkin || checkin.status !== 'dicek') return fail('Tidak ada klaim yang bisa dibatalkan.');
+	if (staff.data.role !== 'rt' && checkin.claimedBy && checkin.claimedBy !== actorId) {
+		return fail('Sedang dicek relawan lain.');
+	}
 	checkin.status = checkin.priorStatus ?? 'belum';
 	checkin.claimedBy = null;
 	checkin.claimedAt = null;
@@ -390,10 +400,14 @@ export function resolveCheck(
 	if (!event) return fail('Kejadian tidak ditemukan.');
 	const staff = ensureStaff(state, actorId, event.kelurahanId);
 	if (!staff.ok) return staff;
+	if (!event.relevant || event.endedAt) return fail('Siaga ini sudah ditutup.');
 	const checkin = state.checkins.find((item) => item.eventId === eventId && item.userId === residentId);
 	const resident = userById(state, residentId);
-	if (!checkin || !resident) return fail('Data warga tidak ditemukan.');
+	if (!checkin || !resident || resident.kelurahanId !== event.kelurahanId) return fail('Data warga tidak ditemukan.');
 	if (checkin.status !== 'dicek') return fail('Ketuk Saya cek terlebih dahulu.');
+	if (staff.data.role !== 'rt' && checkin.claimedBy && checkin.claimedBy !== actorId) {
+		return fail('Sedang dicek relawan lain.');
+	}
 	const now = new Date().toISOString();
 	checkin.status = status;
 	if (status === 'aman') checkin.helpType = null;

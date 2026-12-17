@@ -761,9 +761,20 @@ export async function d1SetPush(
 export async function d1RemoveAccount(d1: D1DatabaseLike, userId: string): Promise<Result<true>> {
 	const user = await d1FullUser(d1, userId);
 	if (!user) return fail('Akun tidak ditemukan.');
+	const now = new Date().toISOString();
 	await d1.batch([
 		d1.prepare('DELETE FROM checkins WHERE user_id = ?1').bind(userId),
-		d1.prepare('UPDATE checkins SET claimed_by = NULL WHERE claimed_by = ?1').bind(userId),
+		d1
+			.prepare(
+				`UPDATE checkins
+				 SET status = COALESCE(prior_status, 'belum'),
+				     claimed_by = NULL,
+				     claimed_at = NULL,
+				     updated_at = ?1
+				 WHERE claimed_by = ?2 AND status = 'dicek'`
+			)
+			.bind(now, userId),
+		d1.prepare("UPDATE checkins SET claimed_by = NULL WHERE claimed_by = ?1 AND status != 'dicek'").bind(userId),
 		d1.prepare('UPDATE facilities SET confirmed_by = NULL WHERE confirmed_by = ?1').bind(userId),
 		d1.prepare('DELETE FROM users WHERE id = ?1').bind(userId)
 	]);
@@ -1057,16 +1068,38 @@ export async function d1UnclaimResident(
 	if (!event) return fail('Kejadian tidak ditemukan.');
 	const staff = await d1EnsureStaff(d1, actorId, event.kelurahanId);
 	if (!staff.ok) return staff;
+	if (!event.relevant || event.endedAt) return fail('Siaga ini sudah ditutup.');
 	const checkin = await d1MyCheckin(d1, eventId, residentId);
 	if (!checkin || checkin.status !== 'dicek') return fail('Tidak ada klaim yang bisa dibatalkan.');
+	if (staff.data.role !== 'rt' && checkin.claimedBy && checkin.claimedBy !== actorId) {
+		return fail('Sedang dicek relawan lain.');
+	}
 	const now = new Date().toISOString();
 	const restored = checkin.priorStatus ?? 'belum';
-	await d1
-		.prepare(
-			'UPDATE checkins SET status = ?1, claimed_by = NULL, claimed_at = NULL, updated_at = ?2 WHERE event_id = ?3 AND user_id = ?4'
-		)
-		.bind(restored, now, eventId, residentId)
-		.run();
+	const runResult =
+		staff.data.role === 'rt'
+			? await d1
+					.prepare(
+						`UPDATE checkins
+						 SET status = ?1, claimed_by = NULL, claimed_at = NULL, updated_at = ?2
+						 WHERE event_id = ?3 AND user_id = ?4 AND status = 'dicek'`
+					)
+					.bind(restored, now, eventId, residentId)
+					.run()
+			: await d1
+					.prepare(
+						`UPDATE checkins
+						 SET status = ?1, claimed_by = NULL, claimed_at = NULL, updated_at = ?2
+						 WHERE event_id = ?3 AND user_id = ?4 AND status = 'dicek'
+						   AND (claimed_by IS NULL OR claimed_by = ?5)`
+					)
+					.bind(restored, now, eventId, residentId, actorId)
+					.run();
+	if (!runResult.meta?.changes) {
+		const latest = await d1MyCheckin(d1, eventId, residentId);
+		if (!latest || latest.status !== 'dicek') return fail('Tidak ada klaim yang bisa dibatalkan.');
+		return fail('Sedang dicek relawan lain.');
+	}
 	return { ok: true, data: { ...checkin, status: restored, claimedBy: null, claimedAt: null, updatedAt: now } };
 }
 
@@ -1081,17 +1114,42 @@ export async function d1FinishCheck(
 	if (!event) return fail('Kejadian tidak ditemukan.');
 	const staff = await d1EnsureStaff(d1, actorId, event.kelurahanId);
 	if (!staff.ok) return staff;
+	if (!event.relevant || event.endedAt) return fail('Siaga ini sudah ditutup.');
 	const [checkin, resident] = await Promise.all([d1MyCheckin(d1, eventId, residentId), d1FullUser(d1, residentId)]);
-	if (!checkin || !resident) return fail('Data warga tidak ditemukan.');
+	if (!checkin || !resident || resident.kelurahanId !== event.kelurahanId) {
+		return fail('Data warga tidak ditemukan.');
+	}
 	if (checkin.status !== 'dicek') return fail('Ketuk Saya cek terlebih dahulu.');
+	if (staff.data.role !== 'rt' && checkin.claimedBy && checkin.claimedBy !== actorId) {
+		return fail('Sedang dicek relawan lain.');
+	}
 	const now = new Date().toISOString();
 	const helpType = status === 'aman' ? null : checkin.helpType;
-	await d1.batch([
-		d1
-			.prepare('UPDATE checkins SET status = ?1, help_type = ?2, updated_at = ?3 WHERE event_id = ?4 AND user_id = ?5')
-			.bind(status, helpType, now, eventId, residentId),
-		d1.prepare('UPDATE users SET last_status = ?1, last_status_at = ?2 WHERE id = ?3').bind(status, now, residentId)
-	]);
+	const runResult =
+		staff.data.role === 'rt'
+			? await d1
+					.prepare(
+						`UPDATE checkins
+						 SET status = ?1, help_type = ?2, updated_at = ?3
+						 WHERE event_id = ?4 AND user_id = ?5 AND status = 'dicek'`
+					)
+					.bind(status, helpType, now, eventId, residentId)
+					.run()
+			: await d1
+					.prepare(
+						`UPDATE checkins
+						 SET status = ?1, help_type = ?2, updated_at = ?3
+						 WHERE event_id = ?4 AND user_id = ?5 AND status = 'dicek'
+						   AND (claimed_by IS NULL OR claimed_by = ?6)`
+					)
+					.bind(status, helpType, now, eventId, residentId, actorId)
+					.run();
+	if (!runResult.meta?.changes) {
+		const latest = await d1MyCheckin(d1, eventId, residentId);
+		if (!latest || latest.status !== 'dicek') return fail('Ketuk Saya cek terlebih dahulu.');
+		return fail('Sedang dicek relawan lain.');
+	}
+	await d1.prepare('UPDATE users SET last_status = ?1, last_status_at = ?2 WHERE id = ?3').bind(status, now, residentId).run();
 	return { ok: true, data: { ...checkin, status, helpType, updatedAt: now } };
 }
 
