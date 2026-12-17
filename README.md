@@ -48,7 +48,7 @@ bun run d1:migrate:local
 bun run dev
 ```
 
-**Konfigurasi minimum untuk demo lokal:** cukup Bun dan tiga perintah di atas. Tidak ada kunci API atau secret yang wajib diisi; tanpa `.dev.vars`, aplikasi memakai kunci sesi bawaan untuk pengembangan, data contoh Kel. Tomang, ringkasan AI berbasis templat, dan mode simulasi tanpa API luar. Variabel di bagian [Variabel Lingkungan & Secret](#variabel-lingkungan--secret) hanya diperlukan untuk data live dan produksi.
+**Konfigurasi minimum untuk demo lokal:** cukup Bun dan tiga perintah di atas. Tidak ada kunci API atau secret yang wajib diisi pada mode pengembangan (`bun run dev`); aplikasi memakai kunci sesi acak per proses, data contoh Kel. Tomang, ringkasan AI berbasis templat, dan mode simulasi tanpa API luar. Untuk mengetes pendaftaran petugas baru di `/daftar` atau reset data contoh di `/rt`, atur `STAFF_INVITE_CODE` dan `ALLOW_DEMO_RESET=true` di `.env` / `.dev.vars`. Untuk `bun run preview` dan produksi, `SESSION_SECRET` wajib diisi (fail-closed). Variabel lengkap ada di bagian [Variabel Lingkungan & Secret](#variabel-lingkungan--secret).
 
 Aplikasi ada di [http://localhost:43721](http://localhost:43721). Saat pertama kali diakses, database D1 lokal otomatis terisi akun dan data contoh Kel. Tomang bila masih kosong.
 
@@ -87,12 +87,12 @@ flowchart LR
   d1 -. SSE + Last-Event-ID .-> rt
 ```
 
-- Backend berjalan penuh di **Cloudflare Workers & Pages** memakai `@sveltejs/adapter-cloudflare` dan database relasional **Cloudflare D1** (`migrations/0001_init.sql`).
+- Backend berjalan penuh di **Cloudflare Workers & Pages** memakai `@sveltejs/adapter-cloudflare` dan database relasional **Cloudflare D1** (`migrations/0001_init.sql`, `migrations/0002_hardening.sql`).
 - Klaim tombol **Saya cek** dieksekusi dengan query kondisional atomik di SQLite/D1 sehingga dua relawan tidak dapat mengklaim warga yang sama secara bersamaan.
-- Sinkronisasi langsung antar-tab dan antar-isolate memakai Server-Sent Events (`GET /api/stream`) dengan tabel `live_events` dan header standar `Last-Event-ID`.
+- Sinkronisasi langsung antar-tab dan antar-isolate memakai Server-Sent Events (`GET /api/stream`) dengan tabel `live_events` terisolasi per `kelurahan_id` dan header standar `Last-Event-ID`.
 - Pantauan cuaca memakai API Indonesia hanya di sisi server. Gempa memakai umpan gratis `data.bmkg.go.id/DataMKG/TEWS/autogempa.json`.
 - `SIMULASI` membuat kejadian berlabel `is_simulation` dan tidak memanggil API luar.
-- Ringkasan AI (`POST /api/ai/ringkasan`) hanya mengirim angka agregat tanpa data pribadi perorangan. Mendukung `GEMINI_API_KEY`, `LLM_API_KEY` (OpenAI-compatible), binding Cloudflare Workers AI (`AI`), atau fallback templat otomatis.
+- Ringkasan AI (`POST /api/ai/ringkasan`) hanya mengirim angka agregat tanpa data pribadi perorangan dan disimpan cache 5 menit berdasarkan hash agregat. Mendukung `GEMINI_API_KEY`, `LLM_API_KEY` (OpenAI-compatible), binding Cloudflare Workers AI (`AI`), atau fallback templat otomatis.
 
 ## Variabel Lingkungan & Secret
 
@@ -100,18 +100,20 @@ Untuk pengembangan lokal, buat berkas `.dev.vars` (sudah diabaikan oleh `.gitign
 
 | Variabel | Fungsi |
 | --- | --- |
-| `SESSION_SECRET` | Kunci HMAC penanda sesi cookie (`fn_session`) |
+| `SESSION_SECRET` | **Wajib di produksi** — kunci HMAC penanda sesi cookie (`fn_session`) |
+| `STAFF_INVITE_CODE` | Kode undangan rahasia untuk pendaftaran peran `rt`/`relawan` di `/daftar` |
+| `ALLOW_DEMO_RESET` | Set `true` hanya di lingkungan demo untuk mengizinkan tombol/aksi reset data contoh di `/rt` (default nonaktif) |
 | `API_INDONESIA_KEY` | Wilayah, cuaca, peringatan dini, fasilitas (`x-api-key`) |
 | `GEMINI_API_KEY` atau `LLM_API_KEY` | Kunci model bahasa untuk ringkasan situasi agregat |
-| `LLM_BASE_URL`, `LLM_MODEL` | Opsional; override endpoint/model OpenAI-compatible |
+| `LLM_BASE_URL`, `LLM_MODEL`, `WORKERS_AI_MODEL` | Opsional; override endpoint/model OpenAI-compatible atau Workers AI |
 | `PUBLIC_VAPID_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Kunci VAPID untuk Web Push melalui FCM |
-| `CRON_SECRET` | Melindungi endpoint `GET/POST /api/cron/poll` |
+| `CRON_SECRET` | Melindungi endpoint `POST /api/cron/poll`, akses Bearer `POST /api/ai/ringkasan`, dan detail diagnostik `GET /api/health` |
 
 ## Deploy ke Cloudflare Workers / Pages
 
 ### Opsi A — Cloudflare Workers + Static Assets + D1 + Cron (Direkomendasikan)
 
-Satu perintah `deploy` akan membangun aplikasi, memasang handler Cron Trigger tiap 30 menit (`*/30 * * * *`), otomatis membuat database D1 `friendly-neighborhood-db` bila belum ada, dan mengunggah aset statis beserta Worker:
+Satu perintah `deploy` akan membangun aplikasi, memasang handler Cron Trigger tiap 30 menit (`*/30 * * * *`), otomatis membuat database D1 `friendly-neighborhood-db` bila belum ada, dan mengunggah aset statis beserta Worker. Jalankan migrasi D1 (`0001_init.sql` dan `0002_hardening.sql`) sebelum atau sesudah deploy:
 
 ```sh
 bunx wrangler login
@@ -119,16 +121,17 @@ bun run deploy
 bun run d1:migrate:remote
 ```
 
-Pasang secret produksi bila diperlukan:
+Pasang secret produksi wajib dan opsional:
 
 ```sh
 bunx wrangler secret put SESSION_SECRET
+bunx wrangler secret put STAFF_INVITE_CODE
+bunx wrangler secret put CRON_SECRET
 bunx wrangler secret put API_INDONESIA_KEY
 bunx wrangler secret put GEMINI_API_KEY
-bunx wrangler secret put CRON_SECRET
 ```
 
-Cek status backend yang sudah ter-deploy di `GET /api/health`.
+Cek status backend yang sudah ter-deploy di `GET /api/health` (untuk publik mengembalikan `{ ok, timestamp }`; kirim `Authorization: Bearer <CRON_SECRET>` untuk detail konfigurasi).
 
 ### Opsi B — Cloudflare Pages
 
@@ -203,7 +206,6 @@ Seluruh materi pihak ketiga yang dipakai, beserta sumber dan lisensinya. Desain 
 | [Lucide](https://lucide.dev/) (`@lucide/svelte`) | Ikon antarmuka | ISC |
 | [Plus Jakarta Sans](https://fonts.google.com/specimen/Plus+Jakarta+Sans) via [Fontsource](https://fontsource.org/fonts/plus-jakarta-sans) | Huruf antarmuka | SIL Open Font License 1.1 (paket Fontsource: MIT) |
 | [`web-push`](https://github.com/web-push-libs/web-push) | Terdaftar sebagai dependensi; pengiriman push di Worker memakai implementasi sendiri (`src/lib/server/push.ts`) | MPL-2.0 |
-| [`@supabase/supabase-js`](https://github.com/supabase/supabase-js), `@supabase/ssr` | Skrip seed (`scripts/seed.ts`, `scripts/seed-wilayah.ts`) | MIT |
 | [`puppeteer-core`](https://pptr.dev/) | Skrip tangkapan layar (pengembangan saja) | Apache-2.0 |
 | Bun | Runtime dan package manager | MIT |
 | Mermaid (dirender oleh GitHub) | Diagram arsitektur di README ini | MIT |

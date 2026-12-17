@@ -19,6 +19,7 @@ import {
 	d1AnnouncementsFor,
 	d1BeginSimulation,
 	d1BreachSla,
+	d1BumpSessionVersion,
 	d1CheckinsFor,
 	d1ChildrenOf,
 	d1ClaimResident,
@@ -67,6 +68,7 @@ import {
 	addAnnouncement,
 	authenticate,
 	breachSla,
+	bumpSessionVersion,
 	cancelClaim,
 	claim,
 	confirmShelter,
@@ -88,19 +90,29 @@ import {
 	startSimulation,
 	updateProfile
 } from './logic';
-import { emit, state, subscribe, toPublic } from './memory';
-import { findWilayah, wilayahPath } from './wilayah-data';
+import { emit, state, subscribe, toPublic, clearMemoryAiSummaries } from './memory';
+import { findWilayah, TOMANG_ID, wilayahPath } from './wilayah-data';
 
 export { subscribe, toPublic };
 
-async function broadcast(message: LiveMessage = { type: 'update', at: new Date().toISOString() }) {
+async function broadcast(
+	kelurahanId: string | null | undefined,
+	message: LiveMessage = { type: 'update', at: new Date().toISOString() }
+) {
+	if (!kelurahanId) return;
 	const d1 = await getD1();
-	const id = d1 ? await d1RecordLiveEvent(d1, message) : null;
-	emit(message, id ?? undefined);
+	const id = d1 ? await d1RecordLiveEvent(d1, kelurahanId, message) : null;
+	emit(kelurahanId, message, id ?? undefined);
 }
 
-async function commit<T>(result: Result<T>, message?: LiveMessage): Promise<Result<T>> {
-	if (result.ok) await broadcast(message ?? { type: 'update', at: new Date().toISOString() });
+async function commit<T>(
+	kelurahanId: string | null | undefined,
+	result: Result<T>,
+	message?: LiveMessage
+): Promise<Result<T>> {
+	if (result.ok && kelurahanId) {
+		await broadcast(kelurahanId, message ?? { type: 'update', at: new Date().toISOString() });
+	}
 	return result;
 }
 
@@ -125,6 +137,23 @@ export async function fullUser(id: string): Promise<User | null> {
 	return state().users.find((item) => item.id === id) ?? null;
 }
 
+export async function getAuthenticatedUser(id: string | null, sessionVersion?: number): Promise<PublicUser | null> {
+	if (!id) return null;
+	const user = await fullUser(id);
+	if (!user) return null;
+	if (sessionVersion !== undefined && user.sessionVersion !== sessionVersion) return null;
+	return toPublic(user);
+}
+
+export async function revokeSessions(userId: string): Promise<void> {
+	const d1 = await getD1();
+	if (d1) {
+		await d1BumpSessionVersion(d1, userId);
+		return;
+	}
+	bumpSessionVersion(state(), userId);
+}
+
 export async function login(phone: string, password: string): Promise<Result<User>> {
 	const d1 = await getD1();
 	if (d1) return d1Login(d1, phone, password);
@@ -136,16 +165,16 @@ export async function register(input: {
 	phone: string;
 	password: string;
 	role: Role;
+	inviteCode?: string;
 }): Promise<Result<User>> {
 	const d1 = await getD1();
-	const result = d1 ? await d1Register(d1, input) : registerUser(state(), input);
-	return commit(result);
+	return d1 ? await d1Register(d1, input) : await registerUser(state(), input);
 }
 
 export async function setKelurahan(userId: string, kelurahanId: string): Promise<Result<User>> {
 	const d1 = await getD1();
 	const result = d1 ? await d1SetKelurahan(d1, userId, kelurahanId) : saveKelurahan(state(), userId, kelurahanId);
-	return commit(result);
+	return commit(result.ok ? result.data.kelurahanId : null, result);
 }
 
 export async function setVulnerability(
@@ -157,7 +186,7 @@ export async function setVulnerability(
 	const result = d1
 		? await d1SetVulnerability(d1, userId, input, skip)
 		: saveVulnerability(state(), userId, input, skip);
-	return commit(result);
+	return commit(result.ok ? result.data.kelurahanId : null, result);
 }
 
 export async function setPrefs(
@@ -166,7 +195,7 @@ export async function setPrefs(
 ): Promise<Result<User>> {
 	const d1 = await getD1();
 	const result = d1 ? await d1SetPrefs(d1, userId, input) : savePrefs(state(), userId, input);
-	return commit(result);
+	return commit(result.ok ? result.data.kelurahanId : null, result);
 }
 
 export async function setProfile(
@@ -175,19 +204,20 @@ export async function setProfile(
 ): Promise<Result<User>> {
 	const d1 = await getD1();
 	const result = d1 ? await d1SetProfile(d1, userId, input) : updateProfile(state(), userId, input);
-	return commit(result);
+	return commit(result.ok ? result.data.kelurahanId : null, result);
 }
 
 export async function setPush(userId: string, subscription: User['pushSubscription']): Promise<Result<User>> {
 	const d1 = await getD1();
 	const result = d1 ? await d1SetPush(d1, userId, subscription) : savePush(state(), userId, subscription);
-	return commit(result);
+	return commit(result.ok ? result.data.kelurahanId : null, result);
 }
 
 export async function removeAccount(userId: string): Promise<Result<true>> {
+	const existing = await fullUser(userId);
 	const d1 = await getD1();
 	const result = d1 ? await d1RemoveAccount(d1, userId) : deleteAccount(state(), userId);
-	return commit(result);
+	return commit(existing?.kelurahanId, result);
 }
 
 export async function currentAlert(kelurahanId: string | null): Promise<AlertEvent | null> {
@@ -273,7 +303,7 @@ export async function beginSimulation(
 	const result = d1 ? await d1BeginSimulation(d1, actorId, scenario) : startSimulation(state(), actorId, scenario);
 	if (!result.ok) return result;
 	const event = result.data;
-	await broadcast({
+	await broadcast(event.kelurahanId, {
 		type: 'alert',
 		at: event.startedAt,
 		title: event.isSimulation ? `SIMULASI · ${event.title}` : event.title,
@@ -289,14 +319,14 @@ export async function beginSimulation(
 export async function ignoreEvent(actorId: string, eventId: string): Promise<Result<AlertEvent>> {
 	const d1 = await getD1();
 	const result = d1 ? await d1IgnoreEvent(d1, actorId, eventId) : markIrrelevant(state(), actorId, eventId);
-	return commit(result);
+	return commit(result.ok ? result.data.kelurahanId : null, result);
 }
 
 export async function escalateSlaNow(actorId: string, eventId: string): Promise<Result<AlertEvent>> {
 	const d1 = await getD1();
 	const result = d1 ? await d1BreachSla(d1, actorId, eventId) : breachSla(state(), actorId, eventId);
 	if (!result.ok) return result;
-	await broadcast({
+	await broadcast(result.data.kelurahanId, {
 		type: 'alert',
 		at: new Date().toISOString(),
 		title: 'ESKALASI SLA · Panel Kelurahan',
@@ -319,7 +349,11 @@ export async function sendStatus(input: {
 }) {
 	const d1 = await getD1();
 	const result = d1 ? await d1SendStatus(d1, input) : respond(state(), input);
-	return commit(result);
+	if (result.ok) {
+		const event = await getEvent(input.eventId);
+		await broadcast(event?.kelurahanId);
+	}
+	return result;
 }
 
 export async function claimResident(actorId: string, eventId: string, residentId: string) {
@@ -327,7 +361,11 @@ export async function claimResident(actorId: string, eventId: string, residentId
 	const result = d1
 		? await d1ClaimResident(d1, actorId, eventId, residentId)
 		: claim(state(), actorId, eventId, residentId);
-	return commit(result);
+	if (result.ok) {
+		const event = await getEvent(eventId);
+		await broadcast(event?.kelurahanId);
+	}
+	return result;
 }
 
 export async function unclaimResident(actorId: string, eventId: string, residentId: string) {
@@ -335,7 +373,11 @@ export async function unclaimResident(actorId: string, eventId: string, resident
 	const result = d1
 		? await d1UnclaimResident(d1, actorId, eventId, residentId)
 		: cancelClaim(state(), actorId, eventId, residentId);
-	return commit(result);
+	if (result.ok) {
+		const event = await getEvent(eventId);
+		await broadcast(event?.kelurahanId);
+	}
+	return result;
 }
 
 export async function finishCheck(
@@ -348,7 +390,11 @@ export async function finishCheck(
 	const result = d1
 		? await d1FinishCheck(d1, actorId, eventId, residentId, status)
 		: resolveCheck(state(), actorId, eventId, residentId, status);
-	return commit(result);
+	if (result.ok) {
+		const event = await getEvent(eventId);
+		await broadcast(event?.kelurahanId);
+	}
+	return result;
 }
 
 export async function facilities(kelurahanId: string): Promise<Facility[]> {
@@ -363,13 +409,13 @@ export async function setFacilities(kelurahanId: string, items: Facility[]) {
 	const d1 = await getD1();
 	if (d1) await d1SetFacilities(d1, kelurahanId, items);
 	else replaceFacilities(state(), kelurahanId, items);
-	await broadcast();
+	await broadcast(kelurahanId);
 }
 
 export async function shelter(actorId: string, facilityId: string): Promise<Result<Facility>> {
 	const d1 = await getD1();
 	const result = d1 ? await d1Shelter(d1, actorId, facilityId) : confirmShelter(state(), actorId, facilityId);
-	return commit(result);
+	return commit(result.ok ? result.data.kelurahanId : null, result);
 }
 
 export async function announcementsFor(kelurahanId: string, viewer: PublicUser | null): Promise<Announcement[]> {
@@ -392,13 +438,14 @@ export async function publishAnnouncement(
 	const d1 = await getD1();
 	const result = d1 ? await d1PublishAnnouncement(d1, actorId, input) : addAnnouncement(state(), actorId, input);
 	if (!result.ok) return result;
-	await broadcast({
+	await broadcast(result.data.kelurahanId, {
 		type: 'alert',
 		at: result.data.createdAt,
 		title: 'Pengumuman ketua RT',
 		body: result.data.body,
 		url: '/beranda',
-		simulation: false
+		simulation: false,
+		audience: result.data.audience
 	});
 	return result;
 }
@@ -419,7 +466,7 @@ export async function setForecastDays(kelurahanId: string, days: ForecastDay[]) 
 	const d1 = await getD1();
 	if (d1) await d1SetForecastDays(d1, kelurahanId, days);
 	else saveForecast(state(), kelurahanId, days);
-	await broadcast();
+	await broadcast(kelurahanId);
 }
 
 export async function forecastAge(kelurahanId: string): Promise<string | null> {
@@ -432,7 +479,7 @@ export async function openExternal(input: Parameters<typeof createExternalAlert>
 	const d1 = await getD1();
 	const event = d1 ? await d1OpenExternal(d1, input) : createExternalAlert(state(), input);
 	if (!event) return null;
-	await broadcast({
+	await broadcast(event.kelurahanId, {
 		type: 'alert',
 		at: event.startedAt,
 		title: event.title,
@@ -447,7 +494,8 @@ export async function restoreDemo() {
 	const d1 = await getD1();
 	if (d1) await seedD1(d1, true);
 	else resetDemo(state());
-	await broadcast();
+	clearMemoryAiSummaries();
+	await broadcast(TOMANG_ID);
 }
 
 export async function kelurahanWithResidents() {
@@ -467,24 +515,28 @@ export async function kelurahanWithResidents() {
 	}));
 }
 
-export async function subscribers(kelurahanId: string): Promise<User[]> {
+export async function subscribers(kelurahanId: string, audience: Audience = 'semua'): Promise<User[]> {
 	const d1 = await getD1();
-	if (d1) return d1Subscribers(d1, kelurahanId);
+	if (d1) return d1Subscribers(d1, kelurahanId, audience);
 	return state().users.filter(
-		(item) => item.kelurahanId === kelurahanId && item.notifyEnabled && item.pushSubscription
+		(item) =>
+			item.kelurahanId === kelurahanId &&
+			item.notifyEnabled &&
+			item.pushSubscription &&
+			(audience === 'semua' || (item.role === 'warga' && isVulnerable(item.vulnerability)))
 	);
 }
 
-export async function latestLiveEventId(): Promise<number> {
+export async function latestLiveEventId(kelurahanId: string): Promise<number> {
 	const d1 = await getD1();
 	if (!d1) return 0;
-	return d1LatestLiveEventId(d1);
+	return d1LatestLiveEventId(d1, kelurahanId);
 }
 
-export async function liveEventsAfter(afterId: number) {
+export async function liveEventsAfter(kelurahanId: string, afterId: number) {
 	const d1 = await getD1();
 	if (!d1) return [];
-	return d1LiveEventsAfter(d1, afterId);
+	return d1LiveEventsAfter(d1, kelurahanId, afterId);
 }
 
 export async function ensureFacilities(kelurahanId: string) {

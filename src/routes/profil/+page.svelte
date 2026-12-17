@@ -51,7 +51,9 @@
 			<span><strong>Kirim lokasi saat konfirmasi</strong><br /><span class="muted">Hanya dikirim saat tombol siaga ditekan.</span></span>
 		</label>
 		<button class="btn primary" use:ripple>Simpan pengaturan</button>
-		<a href="/wilayah">Ubah kelurahan</a>
+		{#if user.role === 'warga'}
+			<a href="/wilayah">Ubah kelurahan</a>
+		{/if}
 		<a href="/kerentanan">Ubah kerentanan</a>
 	</form>
 	<form method="POST" action="?/keluar">

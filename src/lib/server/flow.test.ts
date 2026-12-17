@@ -6,13 +6,15 @@ import {
 	d1BreachSla,
 	d1ClaimResident,
 	d1FinishCheck,
+	d1IgnoreEvent,
 	d1Login,
 	d1ResidentBoard,
 	d1SendStatus,
+	d1UnclaimResident,
 	ensureD1Ready
 } from './d1';
 import type { D1DatabaseLike, D1PreparedStatementLike } from './env';
-import { claim, resolveCheck, startSimulation } from './logic';
+import { cancelClaim, claim, markIrrelevant, resolveCheck, startSimulation } from './logic';
 import { toPublic } from './memory';
 import { DEMO_PASSWORD, IDS, seedState } from './seed';
 import { TOMANG_ID } from './wilayah-data';
@@ -171,5 +173,70 @@ describe('skrip demo simulasi', () => {
 		expect(afterBreach.breached).toBe(true);
 		expect(afterBreach.escalated.some((r) => r.userId === IDS.sari)).toBe(true);
 		expect(afterBreach.escalated.some((r) => r.userId === IDS.hartono)).toBe(false);
+	});
+
+	test('relawan lain tidak bisa membatalkan atau menyelesaikan klaim aktif, dan kejadian tertutup menolak perubahan', async () => {
+		const state = seedState();
+		const sim = startSimulation(state, IDS.dina, 'hujan_lebat');
+		expect(sim.ok).toBe(true);
+		if (!sim.ok) return;
+
+		expect(claim(state, IDS.dina, sim.data.id, IDS.hartono).ok).toBe(true);
+		const hijackCancel = cancelClaim(state, IDS.rudi, sim.data.id, IDS.hartono);
+		expect(hijackCancel).toEqual({ ok: false, error: 'Sedang dicek relawan lain.' });
+		const hijackResolve = resolveCheck(state, IDS.rudi, sim.data.id, IDS.hartono, 'aman');
+		expect(hijackResolve).toEqual({ ok: false, error: 'Sedang dicek relawan lain.' });
+
+		expect(markIrrelevant(state, IDS.dina, sim.data.id).ok).toBe(true);
+		expect(cancelClaim(state, IDS.dina, sim.data.id, IDS.hartono)).toEqual({
+			ok: false,
+			error: 'Siaga ini sudah ditutup.'
+		});
+		expect(resolveCheck(state, IDS.dina, sim.data.id, IDS.hartono, 'aman')).toEqual({
+			ok: false,
+			error: 'Siaga ini sudah ditutup.'
+		});
+
+		const simOverride = startSimulation(state, IDS.dina, 'gempa_dirasakan');
+		expect(simOverride.ok).toBe(true);
+		if (!simOverride.ok) return;
+		expect(claim(state, IDS.rudi, simOverride.data.id, IDS.hartono).ok).toBe(true);
+		expect(cancelClaim(state, IDS.dina, simOverride.data.id, IDS.hartono).ok).toBe(true);
+		expect(claim(state, IDS.rudi, simOverride.data.id, IDS.hartono).ok).toBe(true);
+		expect(resolveCheck(state, IDS.dina, simOverride.data.id, IDS.hartono, 'dibantu').ok).toBe(true);
+
+		const d1 = createSqliteD1();
+		await ensureD1Ready(d1);
+		const d1Sim = await d1BeginSimulation(d1, IDS.dina, 'hujan_lebat');
+		expect(d1Sim.ok).toBe(true);
+		if (!d1Sim.ok) return;
+
+		expect((await d1ClaimResident(d1, IDS.dina, d1Sim.data.id, IDS.hartono)).ok).toBe(true);
+		expect(await d1UnclaimResident(d1, IDS.rudi, d1Sim.data.id, IDS.hartono)).toEqual({
+			ok: false,
+			error: 'Sedang dicek relawan lain.'
+		});
+		expect(await d1FinishCheck(d1, IDS.rudi, d1Sim.data.id, IDS.hartono, 'aman')).toEqual({
+			ok: false,
+			error: 'Sedang dicek relawan lain.'
+		});
+
+		expect((await d1IgnoreEvent(d1, IDS.dina, d1Sim.data.id)).ok).toBe(true);
+		expect(await d1UnclaimResident(d1, IDS.dina, d1Sim.data.id, IDS.hartono)).toEqual({
+			ok: false,
+			error: 'Siaga ini sudah ditutup.'
+		});
+		expect(await d1FinishCheck(d1, IDS.dina, d1Sim.data.id, IDS.hartono, 'aman')).toEqual({
+			ok: false,
+			error: 'Siaga ini sudah ditutup.'
+		});
+
+		const d1Override = await d1BeginSimulation(d1, IDS.dina, 'gempa_dirasakan');
+		expect(d1Override.ok).toBe(true);
+		if (!d1Override.ok) return;
+		expect((await d1ClaimResident(d1, IDS.rudi, d1Override.data.id, IDS.hartono)).ok).toBe(true);
+		expect((await d1UnclaimResident(d1, IDS.dina, d1Override.data.id, IDS.hartono)).ok).toBe(true);
+		expect((await d1ClaimResident(d1, IDS.rudi, d1Override.data.id, IDS.hartono)).ok).toBe(true);
+		expect((await d1FinishCheck(d1, IDS.dina, d1Override.data.id, IDS.hartono, 'dibantu')).ok).toBe(true);
 	});
 });

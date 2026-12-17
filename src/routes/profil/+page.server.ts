@@ -1,4 +1,4 @@
-import { placePath, setProfile } from '#lib/server/db';
+import { placePath, revokeSessions, setProfile } from '#lib/server/db';
 import { clearSession } from '#lib/server/session';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -22,8 +22,9 @@ export const actions: Actions = {
 		if (!result.ok) return fail(400, { message: result.error });
 		return { message: 'Pengaturan disimpan.' };
 	},
-	keluar: async ({ cookies }) => {
-		clearSession(cookies);
+	keluar: async ({ locals, cookies, url }) => {
+		if (locals.user) await revokeSessions(locals.user.id);
+		clearSession(cookies, url);
 		redirect(303, '/');
 	}
 };

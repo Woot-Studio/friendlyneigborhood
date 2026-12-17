@@ -65,7 +65,7 @@
 				</a>
 			{/each}
 		</section>
-		{#if data.contoh}
+		{#if data.contoh && data.allowDemoReset && data.user?.role === 'rt'}
 			<form method="POST" action="?/reset"><button class="btn ghost" type="submit">Kembalikan data contoh</button></form>
 		{/if}
 	{:else}

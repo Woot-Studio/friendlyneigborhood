@@ -1,5 +1,4 @@
 import type { Announcement, AppState, Checkin, Facility, User } from '../types';
-import { hashPassword } from './passwords';
 import { SEED_VERSION, TOMANG_ID, wilayah } from './wilayah-data';
 
 export const DEMO_PASSWORD = 'demo1234';
@@ -19,7 +18,7 @@ export const IDS = {
 	gempa: '22222222-2222-4222-8222-222222222202'
 } as const;
 
-const DEMO_HASH = hashPassword(DEMO_PASSWORD, 'fn-demo-salt-01');
+export const DEMO_HASH = 'fn-demo-salt-01:0ca0523293db91fd0ab40b121ba470f570d4e1cee50fc094bf166fcbce40e59d';
 
 function user(partial: Pick<User, 'id' | 'fullName' | 'phone' | 'role'> & Partial<User>): User {
 	return {
@@ -37,6 +36,7 @@ function user(partial: Pick<User, 'id' | 'fullName' | 'phone' | 'role'> & Partia
 		vulnerability: null,
 		lastStatus: null,
 		lastStatusAt: null,
+		sessionVersion: 1,
 		createdAt: '2026-09-01T02:00:00.000Z',
 		...partial
 	};

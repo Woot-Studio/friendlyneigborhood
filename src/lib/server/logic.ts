@@ -19,6 +19,7 @@ import type {
 } from '../types';
 import { hashPassword, verifyPassword } from './passwords';
 import { seedState } from './seed';
+import { verifyStaffInviteCode } from './staff-auth';
 import { findWilayah, wilayahPath } from './wilayah-data';
 
 export function blankState(): AppState {
@@ -33,30 +34,34 @@ function fail(error: string): Result<never> {
 	return { ok: false, error };
 }
 
-export function authenticate(state: AppState, phone: string, password: string): Result<User> {
+export async function authenticate(state: AppState, phone: string, password: string): Promise<Result<User>> {
 	const user = state.users.find((item) => item.phone === normalizePhone(phone));
-	if (!user || !verifyPassword(password, user.passwordHash)) {
+	if (!user || !(await verifyPassword(password, user.passwordHash))) {
 		return fail('Nomor HP atau kata sandi tidak sesuai.');
 	}
 	return { ok: true, data: user };
 }
 
-export function registerUser(
+export async function registerUser(
 	state: AppState,
-	input: { fullName: string; phone: string; password: string; role: Role }
-): Result<User> {
+	input: { fullName: string; phone: string; password: string; role: Role; inviteCode?: string }
+): Promise<Result<User>> {
 	const fullName = input.fullName.trim();
 	const phone = normalizePhone(input.phone);
-	if (fullName.length < 3) return fail('Nama lengkap minimal 3 huruf.');
+	if (fullName.length < 3 || fullName.length > 100) return fail('Nama lengkap minimal 3 huruf.');
 	if (phone.length < 10 || phone.length > 15) return fail('Nomor HP tidak valid.');
 	if (input.password.length < 8) return fail('Kata sandi minimal 8 karakter.');
 	if (!['warga', 'rt', 'relawan'].includes(input.role)) return fail('Pilih peran Anda.');
+	if (input.role !== 'warga') {
+		const gate = verifyStaffInviteCode(input.inviteCode);
+		if (!gate.ok) return gate;
+	}
 	if (state.users.some((item) => item.phone === phone)) return fail('Nomor HP ini sudah terdaftar.');
 	const user: User = {
 		id: randomUUID(),
 		fullName,
 		phone,
-		passwordHash: hashPassword(input.password),
+		passwordHash: await hashPassword(input.password),
 		role: input.role,
 		setupStep: 'wilayah',
 		kelurahanId: null,
@@ -71,6 +76,7 @@ export function registerUser(
 		vulnerability: null,
 		lastStatus: null,
 		lastStatusAt: null,
+		sessionVersion: 1,
 		createdAt: new Date().toISOString()
 	};
 	state.users.push(user);
@@ -95,6 +101,9 @@ export function saveKelurahan(state: AppState, userId: string, kelurahanId: stri
 	const kelurahan = findWilayah(state.wilayah, kelurahanId);
 	if (!user) return fail('Akun tidak ditemukan.');
 	if (!kelurahan || kelurahan.level !== 'kelurahan') return fail('Pilih kelurahan terlebih dahulu.');
+	if (user.role !== 'warga' && user.kelurahanId && user.kelurahanId !== kelurahan.id) {
+		return fail('Kelurahan petugas sudah terkunci dan tidak dapat dipindahkan.');
+	}
 	user.kelurahanId = kelurahan.id;
 	if (user.lat == null && kelurahan.lat != null) user.lat = kelurahan.lat;
 	if (user.lng == null && kelurahan.lng != null) user.lng = kelurahan.lng;
@@ -152,12 +161,17 @@ export function updateProfile(
 ): Result<User> {
 	const user = userById(state, userId);
 	if (!user) return fail('Akun tidak ditemukan.');
-	if (input.rt != null) user.rt = input.rt.trim();
-	if (input.rw != null) user.rw = input.rw.trim();
-	if (input.address != null) user.address = input.address.trim();
+	if (input.rt != null) user.rt = input.rt.trim().slice(0, 10);
+	if (input.rw != null) user.rw = input.rw.trim().slice(0, 10);
+	if (input.address != null) user.address = input.address.trim().slice(0, 240);
 	if (input.notifyEnabled != null) user.notifyEnabled = input.notifyEnabled;
 	if (input.locationOnConfirm != null) user.locationOnConfirm = input.locationOnConfirm;
 	return { ok: true, data: user };
+}
+
+export function bumpSessionVersion(state: AppState, userId: string): void {
+	const user = userById(state, userId);
+	if (user) user.sessionVersion += 1;
 }
 
 export function savePush(
@@ -168,7 +182,7 @@ export function savePush(
 	const user = userById(state, userId);
 	if (!user) return fail('Akun tidak ditemukan.');
 	user.pushSubscription = subscription;
-	user.notifyEnabled = true;
+	if (subscription) user.notifyEnabled = true;
 	return { ok: true, data: user };
 }
 
@@ -177,7 +191,13 @@ export function deleteAccount(state: AppState, userId: string): Result<true> {
 	state.users = state.users.filter((item) => item.id !== userId);
 	state.checkins = state.checkins.filter((item) => item.userId !== userId);
 	for (const checkin of state.checkins) {
-		if (checkin.claimedBy === userId) checkin.claimedBy = null;
+		if (checkin.claimedBy === userId) {
+			if (checkin.status === 'dicek') {
+				checkin.status = checkin.priorStatus ?? 'belum';
+				checkin.claimedAt = null;
+			}
+			checkin.claimedBy = null;
+		}
 	}
 	for (const facility of state.facilities) {
 		if (facility.confirmedBy === userId) facility.confirmedBy = null;
@@ -370,8 +390,12 @@ export function cancelClaim(
 	if (!event) return fail('Kejadian tidak ditemukan.');
 	const staff = ensureStaff(state, actorId, event.kelurahanId);
 	if (!staff.ok) return staff;
+	if (!event.relevant || event.endedAt) return fail('Siaga ini sudah ditutup.');
 	const checkin = state.checkins.find((item) => item.eventId === eventId && item.userId === residentId);
 	if (!checkin || checkin.status !== 'dicek') return fail('Tidak ada klaim yang bisa dibatalkan.');
+	if (staff.data.role !== 'rt' && checkin.claimedBy && checkin.claimedBy !== actorId) {
+		return fail('Sedang dicek relawan lain.');
+	}
 	checkin.status = checkin.priorStatus ?? 'belum';
 	checkin.claimedBy = null;
 	checkin.claimedAt = null;
@@ -390,10 +414,14 @@ export function resolveCheck(
 	if (!event) return fail('Kejadian tidak ditemukan.');
 	const staff = ensureStaff(state, actorId, event.kelurahanId);
 	if (!staff.ok) return staff;
+	if (!event.relevant || event.endedAt) return fail('Siaga ini sudah ditutup.');
 	const checkin = state.checkins.find((item) => item.eventId === eventId && item.userId === residentId);
 	const resident = userById(state, residentId);
-	if (!checkin || !resident) return fail('Data warga tidak ditemukan.');
+	if (!checkin || !resident || resident.kelurahanId !== event.kelurahanId) return fail('Data warga tidak ditemukan.');
 	if (checkin.status !== 'dicek') return fail('Ketuk Saya cek terlebih dahulu.');
+	if (staff.data.role !== 'rt' && checkin.claimedBy && checkin.claimedBy !== actorId) {
+		return fail('Sedang dicek relawan lain.');
+	}
 	const now = new Date().toISOString();
 	checkin.status = status;
 	if (status === 'aman') checkin.helpType = null;
@@ -426,6 +454,7 @@ export function addAnnouncement(
 	if (!staff.ok) return staff;
 	const body = input.body.trim();
 	if (body.length < 8) return fail('Isi pengumuman masih terlalu singkat.');
+	if (body.length > 1000) return fail('Isi pengumuman maksimal 1000 karakter.');
 	const item: Announcement = {
 		id: randomUUID(),
 		kelurahanId: actor.kelurahanId,

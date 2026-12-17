@@ -51,9 +51,13 @@ export function parseCheckinForm(form: FormData): Result<CheckinInput> {
 	return {
 		ok: true,
 		data: {
-			eventId, status, helpType: status === 'butuh' ? helpType : null,
-			note: values.get('note') ?? '', lat, lng,
-			locationLabel: values.get('locationLabel') ?? ''
+			eventId,
+			status,
+			helpType: status === 'butuh' ? helpType : null,
+			note: (values.get('note') ?? '').trim().slice(0, 500),
+			lat,
+			lng,
+			locationLabel: (values.get('locationLabel') ?? '').trim().slice(0, 200)
 		}
 	};
 }

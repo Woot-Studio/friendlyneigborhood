@@ -3,7 +3,11 @@ import type { WilayahLevel } from '#lib/types';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = async ({ url, locals }) => {
+	if (!locals.user) redirect(303, '/masuk');
+	if (locals.user.role !== 'warga' && locals.user.kelurahanId) {
+		redirect(303, '/profil');
+	}
 	const prov = url.searchParams.get('prov');
 	const kab = url.searchParams.get('kab');
 	const kec = url.searchParams.get('kec');
@@ -32,6 +36,9 @@ export const load: PageServerLoad = async ({ url }) => {
 export const actions: Actions = {
 	default: async ({ request, locals }) => {
 		if (!locals.user) redirect(303, '/masuk');
+		if (locals.user.role !== 'warga' && locals.user.kelurahanId) {
+			return fail(403, { message: 'Kelurahan petugas sudah terkunci dan tidak dapat dipindahkan.' });
+		}
 		const form = await request.formData();
 		const result = await setKelurahan(locals.user.id, String(form.get('kelurahanId') ?? ''));
 		if (!result.ok) return fail(400, { message: result.error });
