@@ -27,11 +27,15 @@ export const actions: Actions = {
 			audience
 		});
 		if (!result.ok) return fail(400, { message: result.error, body: String(form.get('body') ?? ''), audience });
-		await notifyKelurahan(result.data.kelurahanId, {
-			title: 'Pengumuman ketua RT',
-			body: result.data.body,
-			url: '/beranda'
-		});
+		await notifyKelurahan(
+			result.data.kelurahanId,
+			{
+				title: 'Pengumuman ketua RT',
+				body: result.data.body,
+				url: '/beranda'
+			},
+			{ audience: result.data.audience }
+		);
 		return { sent: true };
 	}
 };

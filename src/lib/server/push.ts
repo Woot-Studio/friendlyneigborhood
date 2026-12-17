@@ -1,3 +1,4 @@
+import type { Audience } from '#lib/types';
 import { setPush, subscribers } from './db';
 import { envVar } from './env';
 
@@ -8,8 +9,12 @@ export interface PushPayload {
 	simulation?: boolean;
 }
 
-export async function notifyKelurahan(kelurahanId: string, payload: PushPayload) {
-	const targets = await subscribers(kelurahanId);
+export async function notifyKelurahan(
+	kelurahanId: string,
+	payload: PushPayload,
+	options?: { audience?: Audience }
+) {
+	const targets = await subscribers(kelurahanId, options?.audience ?? 'semua');
 	const publicKey = envVar('PUBLIC_VAPID_KEY');
 	const privateKey = envVar('VAPID_PRIVATE_KEY');
 	const subject = envVar('VAPID_SUBJECT') || 'mailto:demo@friendly.local';
