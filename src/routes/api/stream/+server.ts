@@ -3,9 +3,11 @@ import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ locals, request }) => {
 	if (!locals.user) return new Response('Masuk terlebih dahulu.', { status: 401 });
+	const kelurahanId = locals.user.kelurahanId;
+	if (!kelurahanId) return new Response('Kelurahan belum dipilih.', { status: 403 });
 	const encoder = new TextEncoder();
 	const lastHeader = Number(request.headers.get('last-event-id') ?? '');
-	let cursor = Number.isFinite(lastHeader) && lastHeader > 0 ? lastHeader : await latestLiveEventId();
+	let cursor = Number.isFinite(lastHeader) && lastHeader > 0 ? lastHeader : await latestLiveEventId(kelurahanId);
 	let unsubscribe = () => {};
 	let ping: ReturnType<typeof setInterval> | null = null;
 	let poller: ReturnType<typeof setInterval> | null = null;
@@ -36,17 +38,17 @@ export const GET: RequestHandler = async ({ locals, request }) => {
 			};
 
 			if (Number.isFinite(lastHeader) && lastHeader > 0) {
-				const missed = await liveEventsAfter(lastHeader).catch(() => []);
+				const missed = await liveEventsAfter(kelurahanId, lastHeader).catch(() => []);
 				for (const item of missed) send(item.message, item.id);
 			}
 
-			unsubscribe = subscribe((msg, id) => send(msg, id));
+			unsubscribe = subscribe(kelurahanId, (msg, id) => send(msg, id));
 
 			// ponytail: 2.5s D1 cursor poll syncs tabs across Worker isolates; upgrade to Durable Objects if sub-100ms cross-region fanout is needed
 			poller = setInterval(async () => {
 				if (closed) return;
 				try {
-					const rows = await liveEventsAfter(cursor);
+					const rows = await liveEventsAfter(kelurahanId, cursor);
 					for (const item of rows) send(item.message, item.id);
 				} catch {
 					/* abaikan */

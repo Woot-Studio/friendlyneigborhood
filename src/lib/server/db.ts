@@ -93,14 +93,18 @@ import { findWilayah, wilayahPath } from './wilayah-data';
 
 export { subscribe, toPublic };
 
-async function broadcast(message: LiveMessage = { type: 'update', at: new Date().toISOString() }) {
+async function broadcast(
+	kelurahanId: string | null | undefined = null,
+	message: LiveMessage = { type: 'update', at: new Date().toISOString() }
+) {
+	if (!kelurahanId) return;
 	const d1 = await getD1();
-	const id = d1 ? await d1RecordLiveEvent(d1, message) : null;
-	emit(message, id ?? undefined);
+	const id = d1 ? await d1RecordLiveEvent(d1, kelurahanId, message) : null;
+	emit(kelurahanId, message, id ?? undefined);
 }
 
 async function commit<T>(result: Result<T>, message?: LiveMessage): Promise<Result<T>> {
-	if (result.ok) await broadcast(message ?? { type: 'update', at: new Date().toISOString() });
+	if (result.ok) await broadcast(null, message ?? { type: 'update', at: new Date().toISOString() });
 	return result;
 }
 
@@ -273,7 +277,7 @@ export async function beginSimulation(
 	const result = d1 ? await d1BeginSimulation(d1, actorId, scenario) : startSimulation(state(), actorId, scenario);
 	if (!result.ok) return result;
 	const event = result.data;
-	await broadcast({
+	await broadcast(event.kelurahanId, {
 		type: 'alert',
 		at: event.startedAt,
 		title: event.isSimulation ? `SIMULASI · ${event.title}` : event.title,
@@ -296,7 +300,7 @@ export async function escalateSlaNow(actorId: string, eventId: string): Promise<
 	const d1 = await getD1();
 	const result = d1 ? await d1BreachSla(d1, actorId, eventId) : breachSla(state(), actorId, eventId);
 	if (!result.ok) return result;
-	await broadcast({
+	await broadcast(result.data.kelurahanId, {
 		type: 'alert',
 		at: new Date().toISOString(),
 		title: 'ESKALASI SLA · Panel Kelurahan',
@@ -363,7 +367,7 @@ export async function setFacilities(kelurahanId: string, items: Facility[]) {
 	const d1 = await getD1();
 	if (d1) await d1SetFacilities(d1, kelurahanId, items);
 	else replaceFacilities(state(), kelurahanId, items);
-	await broadcast();
+	await broadcast(kelurahanId);
 }
 
 export async function shelter(actorId: string, facilityId: string): Promise<Result<Facility>> {
@@ -392,13 +396,14 @@ export async function publishAnnouncement(
 	const d1 = await getD1();
 	const result = d1 ? await d1PublishAnnouncement(d1, actorId, input) : addAnnouncement(state(), actorId, input);
 	if (!result.ok) return result;
-	await broadcast({
+	await broadcast(result.data.kelurahanId, {
 		type: 'alert',
 		at: result.data.createdAt,
 		title: 'Pengumuman ketua RT',
 		body: result.data.body,
 		url: '/beranda',
-		simulation: false
+		simulation: false,
+		audience: result.data.audience
 	});
 	return result;
 }
@@ -419,7 +424,7 @@ export async function setForecastDays(kelurahanId: string, days: ForecastDay[]) 
 	const d1 = await getD1();
 	if (d1) await d1SetForecastDays(d1, kelurahanId, days);
 	else saveForecast(state(), kelurahanId, days);
-	await broadcast();
+	await broadcast(kelurahanId);
 }
 
 export async function forecastAge(kelurahanId: string): Promise<string | null> {
@@ -432,7 +437,7 @@ export async function openExternal(input: Parameters<typeof createExternalAlert>
 	const d1 = await getD1();
 	const event = d1 ? await d1OpenExternal(d1, input) : createExternalAlert(state(), input);
 	if (!event) return null;
-	await broadcast({
+	await broadcast(event.kelurahanId, {
 		type: 'alert',
 		at: event.startedAt,
 		title: event.title,
@@ -475,16 +480,16 @@ export async function subscribers(kelurahanId: string): Promise<User[]> {
 	);
 }
 
-export async function latestLiveEventId(): Promise<number> {
+export async function latestLiveEventId(kelurahanId: string): Promise<number> {
 	const d1 = await getD1();
 	if (!d1) return 0;
-	return d1LatestLiveEventId(d1);
+	return d1LatestLiveEventId(d1, kelurahanId);
 }
 
-export async function liveEventsAfter(afterId: number) {
+export async function liveEventsAfter(kelurahanId: string, afterId: number) {
 	const d1 = await getD1();
 	if (!d1) return [];
-	return d1LiveEventsAfter(d1, afterId);
+	return d1LiveEventsAfter(d1, kelurahanId, afterId);
 }
 
 export async function ensureFacilities(kelurahanId: string) {

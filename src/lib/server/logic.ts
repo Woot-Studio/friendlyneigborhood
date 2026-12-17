@@ -47,7 +47,7 @@ export function registerUser(
 ): Result<User> {
 	const fullName = input.fullName.trim();
 	const phone = normalizePhone(input.phone);
-	if (fullName.length < 3) return fail('Nama lengkap minimal 3 huruf.');
+	if (fullName.length < 3 || fullName.length > 100) return fail('Nama lengkap minimal 3 huruf.');
 	if (phone.length < 10 || phone.length > 15) return fail('Nomor HP tidak valid.');
 	if (input.password.length < 8) return fail('Kata sandi minimal 8 karakter.');
 	if (!['warga', 'rt', 'relawan'].includes(input.role)) return fail('Pilih peran Anda.');
@@ -71,6 +71,7 @@ export function registerUser(
 		vulnerability: null,
 		lastStatus: null,
 		lastStatusAt: null,
+		sessionVersion: 1,
 		createdAt: new Date().toISOString()
 	};
 	state.users.push(user);
@@ -152,12 +153,17 @@ export function updateProfile(
 ): Result<User> {
 	const user = userById(state, userId);
 	if (!user) return fail('Akun tidak ditemukan.');
-	if (input.rt != null) user.rt = input.rt.trim();
-	if (input.rw != null) user.rw = input.rw.trim();
-	if (input.address != null) user.address = input.address.trim();
+	if (input.rt != null) user.rt = input.rt.trim().slice(0, 10);
+	if (input.rw != null) user.rw = input.rw.trim().slice(0, 10);
+	if (input.address != null) user.address = input.address.trim().slice(0, 240);
 	if (input.notifyEnabled != null) user.notifyEnabled = input.notifyEnabled;
 	if (input.locationOnConfirm != null) user.locationOnConfirm = input.locationOnConfirm;
 	return { ok: true, data: user };
+}
+
+export function bumpSessionVersion(state: AppState, userId: string): void {
+	const user = userById(state, userId);
+	if (user) user.sessionVersion += 1;
 }
 
 export function savePush(
@@ -440,6 +446,7 @@ export function addAnnouncement(
 	if (!staff.ok) return staff;
 	const body = input.body.trim();
 	if (body.length < 8) return fail('Isi pengumuman masih terlalu singkat.');
+	if (body.length > 1000) return fail('Isi pengumuman maksimal 1000 karakter.');
 	const item: Announcement = {
 		id: randomUUID(),
 		kelurahanId: actor.kelurahanId,

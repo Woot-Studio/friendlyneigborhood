@@ -49,10 +49,11 @@ export interface User {
 	vulnerability: Vulnerability | null;
 	lastStatus: CheckStatus | null;
 	lastStatusAt: string | null;
+	sessionVersion: number;
 	createdAt: string;
 }
 
-export type PublicUser = Omit<User, 'passwordHash' | 'pushSubscription'>;
+export type PublicUser = Omit<User, 'passwordHash' | 'pushSubscription' | 'sessionVersion'>;
 
 export interface AlertEvent {
 	id: string;
@@ -185,6 +186,7 @@ export interface LiveMessage {
 	body?: string;
 	url?: string;
 	simulation?: boolean;
+	audience?: Audience;
 }
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
