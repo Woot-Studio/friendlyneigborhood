@@ -3,6 +3,7 @@ import { isVulnerable, normalizePhone } from '#lib/domain';
 import type { Audience, PublicUser, Result, Role, SetupStep, User, Vulnerability } from '#lib/types';
 import type { D1DatabaseLike } from '../env';
 import { hashPassword, verifyPassword } from '../passwords';
+import { verifyStaffInviteCode } from '../staff-auth';
 import { mapUser, toPublicUser, type UserRow } from './mappers';
 import { ensureD1Ready, fail } from './schema';
 import { d1GetWilayah } from './wilayah';
@@ -41,7 +42,7 @@ export async function d1Login(d1: D1DatabaseLike, phone: string, password: strin
 
 export async function d1Register(
 	d1: D1DatabaseLike,
-	input: { fullName: string; phone: string; password: string; role: Role }
+	input: { fullName: string; phone: string; password: string; role: Role; inviteCode?: string }
 ): Promise<Result<User>> {
 	await ensureD1Ready(d1);
 	const fullName = input.fullName.trim();
@@ -50,6 +51,10 @@ export async function d1Register(
 	if (phone.length < 10 || phone.length > 15) return fail('Nomor HP tidak valid.');
 	if (input.password.length < 8) return fail('Kata sandi minimal 8 karakter.');
 	if (!['warga', 'rt', 'relawan'].includes(input.role)) return fail('Pilih peran Anda.');
+	if (input.role !== 'warga') {
+		const gate = verifyStaffInviteCode(input.inviteCode);
+		if (!gate.ok) return gate;
+	}
 
 	const exists = await d1.prepare('SELECT id FROM users WHERE phone = ?1').bind(phone).first();
 	if (exists) return fail('Nomor HP ini sudah terdaftar.');
@@ -121,6 +126,9 @@ export async function d1SetKelurahan(d1: D1DatabaseLike, userId: string, kelurah
 	const kel = await d1GetWilayah(d1, kelurahanId);
 	if (!user) return fail('Akun tidak ditemukan.');
 	if (!kel || kel.level !== 'kelurahan') return fail('Pilih kelurahan terlebih dahulu.');
+	if (user.role !== 'warga' && user.kelurahanId && user.kelurahanId !== kel.id) {
+		return fail('Kelurahan petugas sudah terkunci dan tidak dapat dipindahkan.');
+	}
 	const lat = user.lat ?? kel.lat;
 	const lng = user.lng ?? kel.lng;
 	const nextStep: SetupStep = user.setupStep === 'wilayah' ? 'kerentanan' : user.setupStep;

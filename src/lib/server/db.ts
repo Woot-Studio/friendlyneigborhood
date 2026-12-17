@@ -159,6 +159,7 @@ export async function register(input: {
 	phone: string;
 	password: string;
 	role: Role;
+	inviteCode?: string;
 }): Promise<Result<User>> {
 	const d1 = await getD1();
 	const result = d1 ? await d1Register(d1, input) : await registerUser(state(), input);

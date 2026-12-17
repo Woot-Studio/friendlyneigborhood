@@ -19,6 +19,7 @@ import type {
 } from '../types';
 import { hashPassword, verifyPassword } from './passwords';
 import { seedState } from './seed';
+import { verifyStaffInviteCode } from './staff-auth';
 import { findWilayah, wilayahPath } from './wilayah-data';
 
 export function blankState(): AppState {
@@ -43,7 +44,7 @@ export async function authenticate(state: AppState, phone: string, password: str
 
 export async function registerUser(
 	state: AppState,
-	input: { fullName: string; phone: string; password: string; role: Role }
+	input: { fullName: string; phone: string; password: string; role: Role; inviteCode?: string }
 ): Promise<Result<User>> {
 	const fullName = input.fullName.trim();
 	const phone = normalizePhone(input.phone);
@@ -51,6 +52,10 @@ export async function registerUser(
 	if (phone.length < 10 || phone.length > 15) return fail('Nomor HP tidak valid.');
 	if (input.password.length < 8) return fail('Kata sandi minimal 8 karakter.');
 	if (!['warga', 'rt', 'relawan'].includes(input.role)) return fail('Pilih peran Anda.');
+	if (input.role !== 'warga') {
+		const gate = verifyStaffInviteCode(input.inviteCode);
+		if (!gate.ok) return gate;
+	}
 	if (state.users.some((item) => item.phone === phone)) return fail('Nomor HP ini sudah terdaftar.');
 	const user: User = {
 		id: randomUUID(),
@@ -96,6 +101,9 @@ export function saveKelurahan(state: AppState, userId: string, kelurahanId: stri
 	const kelurahan = findWilayah(state.wilayah, kelurahanId);
 	if (!user) return fail('Akun tidak ditemukan.');
 	if (!kelurahan || kelurahan.level !== 'kelurahan') return fail('Pilih kelurahan terlebih dahulu.');
+	if (user.role !== 'warga' && user.kelurahanId && user.kelurahanId !== kelurahan.id) {
+		return fail('Kelurahan petugas sudah terkunci dan tidak dapat dipindahkan.');
+	}
 	user.kelurahanId = kelurahan.id;
 	if (user.lat == null && kelurahan.lat != null) user.lat = kelurahan.lat;
 	if (user.lng == null && kelurahan.lng != null) user.lng = kelurahan.lng;

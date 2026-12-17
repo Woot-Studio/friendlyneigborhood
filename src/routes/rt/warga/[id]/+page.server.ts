@@ -3,25 +3,26 @@ import {
 	claimResident,
 	currentAlert,
 	finishCheck,
+	getUser,
 	placePath,
 	residentBoard,
 	roster,
 	unclaimResident
 } from '#lib/server/db';
-import { error, fail, redirect } from '@sveltejs/kit';
+import { requireStaffAction, requireStaffPage, type StaffUser } from '#lib/server/guards';
+import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, params }) => {
-	if (!locals.user || locals.user.role === 'warga') redirect(303, '/beranda');
-	if (!locals.user.kelurahanId) redirect(303, '/wilayah');
+	const staff = requireStaffPage(locals);
 	const [people, event, path] = await Promise.all([
-		roster(locals.user.kelurahanId),
-		currentAlert(locals.user.kelurahanId),
-		placePath(locals.user.kelurahanId)
+		roster(staff.kelurahanId),
+		currentAlert(staff.kelurahanId),
+		placePath(staff.kelurahanId)
 	]);
 	const person = people.find((item) => item.id === params.id);
 	if (!person) error(404, 'Warga tidak ditemukan.');
-	const board = event ? await residentBoard(locals.user.kelurahanId, event.id) : [];
+	const board = event ? await residentBoard(staff.kelurahanId, event.id) : [];
 	const row = board.find((item) => item.userId === person.id) ?? null;
 	const kel = path.find((item) => item.level === 'kelurahan');
 	return {
@@ -34,37 +35,44 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 };
 
 async function act(
-	locals: App.Locals,
-	eventId: string | undefined,
+	staff: StaffUser,
 	residentId: string,
 	kind: 'cek' | 'batal' | 'aman' | 'dibantu'
 ) {
-	if (!locals.user || !eventId) return fail(400, { message: 'Tidak ada siaga aktif.' });
+	const [event, resident] = await Promise.all([currentAlert(staff.kelurahanId), getUser(residentId)]);
+	if (!resident || resident.kelurahanId !== staff.kelurahanId) {
+		return fail(404, { message: 'Warga tidak ditemukan.' });
+	}
+	if (!event) return fail(400, { message: 'Tidak ada siaga aktif.' });
 	const result =
 		kind === 'cek'
-			? await claimResident(locals.user.id, eventId, residentId)
+			? await claimResident(staff.id, event.id, residentId)
 			: kind === 'batal'
-				? await unclaimResident(locals.user.id, eventId, residentId)
-				: await finishCheck(locals.user.id, eventId, residentId, kind);
+				? await unclaimResident(staff.id, event.id, residentId)
+				: await finishCheck(staff.id, event.id, residentId, kind);
 	if (!result.ok) return fail(400, { message: result.error });
 	return { ok: true };
 }
 
 export const actions: Actions = {
 	cek: async ({ locals, params }) => {
-		const event = locals.user?.kelurahanId ? await currentAlert(locals.user.kelurahanId) : null;
-		return act(locals, event?.id, params.id, 'cek');
+		const staff = requireStaffAction(locals);
+		if (!staff.ok) return staff.response;
+		return act(staff.user, params.id, 'cek');
 	},
 	batal: async ({ locals, params }) => {
-		const event = locals.user?.kelurahanId ? await currentAlert(locals.user.kelurahanId) : null;
-		return act(locals, event?.id, params.id, 'batal');
+		const staff = requireStaffAction(locals);
+		if (!staff.ok) return staff.response;
+		return act(staff.user, params.id, 'batal');
 	},
 	aman: async ({ locals, params }) => {
-		const event = locals.user?.kelurahanId ? await currentAlert(locals.user.kelurahanId) : null;
-		return act(locals, event?.id, params.id, 'aman');
+		const staff = requireStaffAction(locals);
+		if (!staff.ok) return staff.response;
+		return act(staff.user, params.id, 'aman');
 	},
 	dibantu: async ({ locals, params }) => {
-		const event = locals.user?.kelurahanId ? await currentAlert(locals.user.kelurahanId) : null;
-		return act(locals, event?.id, params.id, 'dibantu');
+		const staff = requireStaffAction(locals);
+		if (!staff.ok) return staff.response;
+		return act(staff.user, params.id, 'dibantu');
 	}
 };

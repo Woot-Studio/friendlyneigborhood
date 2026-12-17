@@ -62,6 +62,13 @@
 				<span class="radio"></span>
 			</label>
 		</fieldset>
+		{#if role !== 'warga'}
+			<label class="field">
+				<span>Kode undangan staf</span>
+				<input name="inviteCode" type="password" autocomplete="off" required placeholder="Masukkan kode undangan RT/relawan" />
+				<small class="muted">Diperlukan untuk mendaftar sebagai Ketua RT atau Relawan.</small>
+			</label>
+		{/if}
 		<button class="btn primary" use:ripple type="submit">Lanjut</button>
 	</form>
 	<p class="muted">Sudah punya akun? <a href="/masuk">Masuk</a></p>

@@ -10,16 +10,14 @@ import {
 	residentBoard,
 	roster
 } from '#lib/server/db';
+import { requireStaffAction, requireStaffPage } from '#lib/server/guards';
 import { notifyKelurahan } from '#lib/server/push';
-import { fail, redirect } from '@sveltejs/kit';
+import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
-	if (!locals.user) redirect(303, '/masuk');
-	if (locals.user.role === 'warga') redirect(303, '/beranda');
-	if (!locals.user.kelurahanId) redirect(303, '/wilayah');
-
-	const kelId = locals.user.kelurahanId;
+	const staff = requireStaffPage(locals);
+	const kelId = staff.kelurahanId;
 	const [event, path, facList, people, summary] = await Promise.all([
 		currentAlert(kelId),
 		placePath(kelId),
@@ -52,25 +50,28 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 export const actions: Actions = {
 	simulasiSla: async ({ locals }) => {
-		if (!locals.user?.kelurahanId || locals.user.role === 'warga') redirect(303, '/masuk');
-		const event = await currentAlert(locals.user.kelurahanId);
+		const staff = requireStaffAction(locals);
+		if (!staff.ok) return staff.response;
+		const event = await currentAlert(staff.user.kelurahanId);
 		if (!event) return fail(400, { message: 'Mulai simulasi siaga terlebih dahulu.' });
-		const result = await escalateSlaNow(locals.user.id, event.id);
+		const result = await escalateSlaNow(staff.user.id, event.id);
 		if (!result.ok) return fail(400, { message: result.error });
 		return { ok: true };
 	},
 	cek: async ({ request, locals }) => {
-		if (!locals.user?.kelurahanId || locals.user.role === 'warga') redirect(303, '/masuk');
-		const event = await currentAlert(locals.user.kelurahanId);
+		const staff = requireStaffAction(locals);
+		if (!staff.ok) return staff.response;
+		const event = await currentAlert(staff.user.kelurahanId);
 		if (!event) return fail(400, { message: 'Tidak ada siaga aktif.' });
 		const form = await request.formData();
-		const result = await claimResident(locals.user.id, event.id, String(form.get('userId') ?? ''));
+		const result = await claimResident(staff.user.id, event.id, String(form.get('userId') ?? ''));
 		if (!result.ok) return fail(400, { message: result.error });
 		return { ok: true };
 	},
 	mulaiSimulasi: async ({ locals }) => {
-		if (!locals.user?.kelurahanId || locals.user.role === 'warga') redirect(303, '/masuk');
-		const started = await beginSimulation(locals.user.id, 'hujan_lebat');
+		const staff = requireStaffAction(locals);
+		if (!staff.ok) return staff.response;
+		const started = await beginSimulation(staff.user.id, 'hujan_lebat');
 		if (!started.ok) return fail(400, { message: started.error });
 		await notifyKelurahan(started.data.kelurahanId, {
 			title: `SIMULASI · ${started.data.title}`,

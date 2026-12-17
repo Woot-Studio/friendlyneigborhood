@@ -1,14 +1,14 @@
 import { announcementsFor, publishAnnouncement } from '#lib/server/db';
+import { requireStaffAction, requireStaffPage } from '#lib/server/guards';
 import { notifyKelurahan } from '#lib/server/push';
-import { fail, redirect } from '@sveltejs/kit';
+import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
-	if (!locals.user || locals.user.role === 'warga') redirect(303, '/beranda');
-	if (!locals.user.kelurahanId) redirect(303, '/wilayah');
+	const staff = requireStaffPage(locals);
 	const draf = url.searchParams.get('draf');
 	return {
-		items: await announcementsFor(locals.user.kelurahanId, locals.user),
+		items: await announcementsFor(staff.kelurahanId, staff),
 		draft:
 			draf === 'posko'
 				? 'Posko sementara sudah dibuka di Masjid Contoh Al-Hidayah. Bawa obat pribadi dan dokumen penting.'
@@ -18,10 +18,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 export const actions: Actions = {
 	default: async ({ request, locals }) => {
-		if (!locals.user) redirect(303, '/masuk');
+		const staff = requireStaffAction(locals);
+		if (!staff.ok) return staff.response;
 		const form = await request.formData();
 		const audience = String(form.get('audience') ?? 'semua') === 'rentan' ? 'rentan' : 'semua';
-		const result = await publishAnnouncement(locals.user.id, {
+		const result = await publishAnnouncement(staff.user.id, {
 			body: String(form.get('body') ?? ''),
 			audience
 		});

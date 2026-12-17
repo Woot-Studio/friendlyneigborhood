@@ -1,11 +1,11 @@
 import { facilities, shelter } from '#lib/server/db';
-import { fail, redirect } from '@sveltejs/kit';
+import { requireStaffAction, requireStaffPage } from '#lib/server/guards';
+import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
-	if (!locals.user || locals.user.role === 'warga') redirect(303, '/beranda');
-	if (!locals.user.kelurahanId) redirect(303, '/wilayah');
-	const all = await facilities(locals.user.kelurahanId);
+	const staff = requireStaffPage(locals);
+	const all = await facilities(staff.kelurahanId);
 	return {
 		items: all.filter((item) => item.kind === 'calon_posko')
 	};
@@ -13,9 +13,10 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 export const actions: Actions = {
 	default: async ({ request, locals }) => {
-		if (!locals.user) redirect(303, '/masuk');
+		const staff = requireStaffAction(locals);
+		if (!staff.ok) return staff.response;
 		const form = await request.formData();
-		const result = await shelter(locals.user.id, String(form.get('id') ?? ''));
+		const result = await shelter(staff.user.id, String(form.get('id') ?? ''));
 		if (!result.ok) return fail(400, { message: result.error });
 		return { ok: true };
 	}
